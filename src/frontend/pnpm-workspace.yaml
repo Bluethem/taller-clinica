@@ -1,3 +1,11 @@
 allowBuilds:
   sharp: false
   unrs-resolver: false
+
+# Instala los binarios nativos (rolldown, oxlint, lightningcss, swc…) de los
+# tres sistemas del equipo, no solo del que ejecuta `pnpm install`. Así el
+# mismo node_modules sirve en Linux, Windows y macOS (p. ej., un disco
+# compartido entre sistemas) y nadie rompe el entorno de otro al reinstalar.
+supportedArchitectures:
+  os: [current, linux, win32, darwin]
+  cpu: [current, x64, arm64]

@@ -116,6 +116,13 @@ docker compose up --build
 docker compose run --rm seed
 ```
 
+### Linux, Windows y macOS
+
+- **pnpm 12** (`packageManager` en cada `package.json`): `corepack enable` y luego `pnpm install` en `src/backend` y `src/frontend`. Con un corepack antiguo que no reconozca pnpm 12, usa `npm i -g pnpm@12`.
+- `pnpm-workspace.yaml` declara `supportedArchitectures`, de modo que `pnpm install` descarga los binarios nativos (rolldown, oxlint, swc, lightningcss) de **Linux, Windows y macOS (x64/arm64)**. Un mismo `node_modules` funciona en cualquiera de ellos, por ejemplo en un disco compartido entre sistemas. Si algo falla con "Cannot find native binding", reinstala con `pnpm install`.
+- `.gitattributes` fija los fines de línea en **LF** para todo el repositorio, sin importar `core.autocrlf`. Editar desde Windows ya no genera diffs de miles de líneas.
+- Las pruebas del backend: `pnpm --dir src/backend test` (unitarias) y, con la BD levantada, `pnpm --dir src/backend test:e2e` (requiere `DATABASE_URL` y `SESSION_SECRET` en `src/backend/.env`).
+
 ## Reglas del proyecto
 
 - **Datos ficticios:** pruebas y demos nunca usan datos reales de pacientes.

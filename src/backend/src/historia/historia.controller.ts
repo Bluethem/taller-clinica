@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { AuditoriaService } from '../auditoria/auditoria.service.js';
 import { Roles } from '../seguridad/decorators/roles.decorator.js';
+import { UsuarioActual } from '../seguridad/decorators/usuario-actual.decorator.js';
 import { AuthenticatedGuard } from '../seguridad/guards/authenticated.guard.js';
 import { RolesGuard } from '../seguridad/guards/roles.guard.js';
 import type { UserSession } from '../seguridad/seguridad.service.js';
@@ -43,16 +44,16 @@ export class HistoriaController {
   @Post('anular')
   anularEntrada(
     @Body() dto: AnularEntradaDto,
-    @Req() req: { user: Pick<UserSession, 'id'> },
+    @UsuarioActual() usuario: UserSession,
   ) {
-    return this.historiaService.anularEntrada(dto, req.user.id);
+    return this.historiaService.anularEntrada(dto, usuario.id);
   }
 
   @Post('consulta')
   crearConsulta(
     @Body() dto: CrearConsultaDto,
-    @Req() req: { user: Pick<UserSession, 'id'> },
+    @UsuarioActual() usuario: UserSession,
   ) {
-    return this.historiaService.crearConsulta(dto, req.user.id);
+    return this.historiaService.crearConsulta(dto, usuario.id);
   }
 }

@@ -1,5 +1,7 @@
 import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { Roles } from '../seguridad/decorators/roles.decorator.js';
+import { UsuarioActual } from '../seguridad/decorators/usuario-actual.decorator.js';
+import type { UserSession } from '../seguridad/seguridad.service.js';
 import { AuthenticatedGuard } from '../seguridad/guards/authenticated.guard.js';
 import { RolesGuard } from '../seguridad/guards/roles.guard.js';
 import { LaboratorioService } from './laboratorio.service.js';
@@ -17,7 +19,10 @@ export class LaboratorioController {
   }
 
   @Post('resultados')
-  guardarResultado(@Body() dto: PublicarResultadoDto) {
-    return this.laboratorioService.guardarResultado(dto);
+  guardarResultado(
+    @Body() dto: PublicarResultadoDto,
+    @UsuarioActual() usuario: UserSession,
+  ) {
+    return this.laboratorioService.guardarResultado(dto, usuario.id);
   }
 }

@@ -10,6 +10,8 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { Roles } from '../seguridad/decorators/roles.decorator.js';
+import { UsuarioActual } from '../seguridad/decorators/usuario-actual.decorator.js';
+import type { UserSession } from '../seguridad/seguridad.service.js';
 import { AuthenticatedGuard } from '../seguridad/guards/authenticated.guard.js';
 import { RolesGuard } from '../seguridad/guards/roles.guard.js';
 import { AgendaService } from './agenda.service.js';
@@ -58,7 +60,7 @@ export class AgendaController {
   @Post('citas')
   @UseGuards(AuthenticatedGuard, RolesGuard)
   @Roles('admision', 'administrador')
-  crearCita(@Body() dto: CrearCitaDto) {
-    return this.agendaService.crearCita(dto);
+  crearCita(@Body() dto: CrearCitaDto, @UsuarioActual() usuario: UserSession) {
+    return this.agendaService.crearCita(dto, usuario.id);
   }
 }

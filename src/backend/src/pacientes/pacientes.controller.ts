@@ -1,9 +1,23 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Put,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { Roles } from '../seguridad/decorators/roles.decorator.js';
 import { AuthenticatedGuard } from '../seguridad/guards/authenticated.guard.js';
 import { RolesGuard } from '../seguridad/guards/roles.guard.js';
 import { PacientesService } from './pacientes.service.js';
+import type { UserSession } from '../seguridad/seguridad.service.js';
+import { ActualizarPacienteDto } from './dto/actualizar-paciente.dto.js';
 import { CrearPacienteDto } from './dto/crear-paciente.dto.js';
+import { RegistrarAntecedenteDto } from './dto/registrar-antecedente.dto.js';
 
 @Controller('pacientes')
 @UseGuards(AuthenticatedGuard, RolesGuard)
@@ -26,5 +40,28 @@ export class PacientesController {
   @Roles('admision', 'administrador')
   crearPaciente(@Body() dto: CrearPacienteDto) {
     return this.pacientesService.crearPaciente(dto);
+  }
+
+  /** HU06 · PUT /pacientes/:id — la autoría sale de la sesión. */
+  @Put(':id')
+  @Roles('admision', 'administrador')
+  actualizarPaciente(
+    @Param('id') id: string,
+    @Body() dto: ActualizarPacienteDto,
+    @Req() req: { user: Pick<UserSession, 'id'> },
+  ) {
+    return this.pacientesService.actualizarPaciente(id, dto, req.user.id);
+  }
+
+  /** HU06 · POST /pacientes/:id/antecedentes — la autoría sale de la sesión. */
+  @Post(':id/antecedentes')
+  @HttpCode(201)
+  @Roles('medico', 'enfermera', 'admision', 'administrador')
+  registrarAntecedente(
+    @Param('id') id: string,
+    @Body() dto: RegistrarAntecedenteDto,
+    @Req() req: { user: Pick<UserSession, 'id'> },
+  ) {
+    return this.pacientesService.registrarAntecedente(id, dto, req.user.id);
   }
 }

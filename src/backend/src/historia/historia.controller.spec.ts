@@ -6,6 +6,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service.js';
 import { ROLES_KEY } from '../seguridad/decorators/roles.decorator.js';
 import { AuthenticatedGuard } from '../seguridad/guards/authenticated.guard.js';
 import { RolesGuard } from '../seguridad/guards/roles.guard.js';
+import type { UserSession } from '../seguridad/seguridad.service.js';
 import { HistoriaController } from './historia.controller.js';
 import { HistoriaModule } from './historia.module.js';
 import { HistoriaService, type HistoriaPaciente } from './historia.service.js';
@@ -68,9 +69,7 @@ describe('HistoriaController', () => {
       diagnosticoCie10: 'I10',
     };
 
-    await controller.crearConsulta(dto, {
-      user: { id: 'usuario-sesion-id' },
-    });
+    await controller.crearConsulta(dto, { id: 'usuario-sesion-id' } as UserSession);
 
     expect(crearConsulta).toHaveBeenCalledWith(dto, 'usuario-sesion-id');
   });

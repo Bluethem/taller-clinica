@@ -208,7 +208,10 @@ describe('HistoriaService', () => {
       .mockResolvedValueOnce([{ id: 'entrada-id' }])
       .mockResolvedValue([]);
     const manager = { query: managerQuery };
-    const query = vi.fn().mockResolvedValue([{ codigo: 'I10' }]);
+    // La consulta la firma el médico vinculado al usuario de la sesión.
+    const query = vi.fn(async (sql: string) =>
+      sql.includes('FROM agenda.medico') ? [{ id: 'medico-id' }] : [{ codigo: 'I10' }],
+    );
     const transaction = vi.fn(async (callback) => callback(manager));
     const registrar = vi.fn().mockResolvedValue(undefined);
     const service = new HistoriaService(
@@ -227,6 +230,7 @@ describe('HistoriaService', () => {
       'usuario-sesion-id',
     );
 
+    expect(managerQuery.mock.calls[0][1]).toContain('medico-id');
     expect(managerQuery).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO hce.diagnostico'),
       ['entrada-id', 'I10'],

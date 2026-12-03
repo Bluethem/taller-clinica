@@ -21,7 +21,7 @@ describe('PacientesService.crearPaciente (HU06)', () => {
         apellidoMaterno: 'López',
         fechaNacimiento: '1990-01-01',
         sexo: 'F',
-      })
+      }, '10000000-0000-7000-8000-000000000002')
       .catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(BadRequestException);

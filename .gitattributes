@@ -1,2 +1,26 @@
-*.sh text eol=lf
+# Fines de línea iguales en Linux, macOS y Windows: el repositorio guarda LF
+# y Git entrega LF en todas las copias de trabajo (sin importar core.autocrlf).
+# Evita diffs de miles de líneas cuando alguien edita desde Windows.
+* text=auto eol=lf
+
+# Scripts y SQL: siempre LF (se ejecutan dentro de contenedores Linux)
+*.sh  text eol=lf
 *.sql text eol=lf
+
+# Scripts de Windows: CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binarios: nunca convertir
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.pdf  binary
+*.docx binary
+*.xlsx binary
+*.pptx binary
+*.woff binary
+*.woff2 binary

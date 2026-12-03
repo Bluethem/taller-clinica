@@ -79,7 +79,7 @@ describe('Servicios: la autoría es el usuario de la sesión', () => {
   });
 
   it('pacientes.crearPaciente registra creado_por con el usuario de la sesión', async () => {
-    await new PacientesService({ query } as never).crearPaciente(
+    await new PacientesService({ query } as never, { registrar: vi.fn() } as never).crearPaciente(
       {
         tipoDocumento: 'DNI',
         numeroDocumento: '70009999',

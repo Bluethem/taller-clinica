@@ -195,8 +195,8 @@ describe('PacientesController: rutas nuevas de HU06', () => {
     const registrarAntecedente = vi.fn().mockResolvedValue({ id: 'a' });
     const controller = new PacientesController({ actualizarPaciente, registrarAntecedente } as never);
 
-    await controller.actualizarPaciente(PACIENTE_ID, { telefono: '900000123' }, { user: usuario });
-    await controller.registrarAntecedente(PACIENTE_ID, { tipo: 'alergia', descripcion: 'Látex' }, { user: usuario });
+    await controller.actualizarPaciente(PACIENTE_ID, { telefono: '900000123' }, usuario);
+    await controller.registrarAntecedente(PACIENTE_ID, { tipo: 'alergia', descripcion: 'Látex' }, usuario);
 
     expect(actualizarPaciente).toHaveBeenCalledWith(PACIENTE_ID, { telefono: '900000123' }, USUARIO_ID);
     expect(registrarAntecedente).toHaveBeenCalledWith(PACIENTE_ID, { tipo: 'alergia', descripcion: 'Látex' }, USUARIO_ID);

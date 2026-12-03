@@ -444,5 +444,5 @@ Con las historias HU06 a HU12 creadas en este avance, cada tabla y cada RF del d
 | 3 | **Alcance vs. capacidad:** 8 puntos de historias Must no caben (HU09 y HU04); llevar la propuesta del Paso 5.2 al docente. | Henry (PO) |
 | 4 | **Redacción del Acta:** los objetivos SMART dicen "al cierre del Sprint 1"; el plan los cumple al cierre del Sprint 2. | David (PM) |
 | 5 | **Prototipo (Semana 6):** falta el enlace de Stitch, las capturas y los tiempos medidos de las 5 pantallas. | Todo el equipo |
-| 6 | **ADR-02:** agregar el esquema `notificaciones` al SAD. | Henry |
+| 6 | **ADR-02:** agregar el esquema `notificaciones` al SAD. | Henry — ✅ hecho el 2026-12-03 (`entregables/semana-5/semana-5.md`, ADR-02) |
 | 7 | **Carátula de la guía:** figuran 2 códigos de alumno para 3 integrantes. | David |

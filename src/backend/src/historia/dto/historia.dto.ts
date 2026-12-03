@@ -5,7 +5,6 @@ export class AnularEntradaDto {
 
 export class CrearConsultaDto {
   pacienteId!: string;
-  medicoId?: string;
   motivoConsulta!: string;
   enfermedadActual!: string;
   examenFisico?: string;

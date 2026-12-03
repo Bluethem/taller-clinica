@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -629,7 +630,15 @@ export class HistoriaService {
       throw new BadRequestException('El diagnóstico CIE-10 no existe');
     }
 
-    const medicoId = dto.medicoId || '30000000-0000-7000-8000-000000000004';
+    // La consulta la firma el médico vinculado al usuario de la sesión.
+    const medicos: Array<{ id: string }> = await this.dataSource.query(
+      `SELECT id FROM agenda.medico WHERE usuario_id = $1 AND activo`,
+      [usuarioId],
+    );
+    const medicoId = medicos[0]?.id;
+    if (!medicoId) {
+      throw new ForbiddenException('Solo un médico activo puede registrar consultas en la HCE.');
+    }
 
     const prescripcion = dto.prescripcion?.trim();
     const entradaId = await this.dataSource.transaction(async (manager) => {

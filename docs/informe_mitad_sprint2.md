@@ -28,10 +28,10 @@ Burndown: ver `metricas/salida_corte_2026-11-26.txt`. El equipo va **adelantado*
 
 | Métrica | Umbral | Resultado | ¿Cumple? |
 | --- | --- | --- | --- |
-| Pruebas | Todas en verde | 11/11 | Sí |
+| Pruebas | Todas en verde | 12/12 | Sí |
 | Cobertura con ramas (módulos nuevos: recordatorios, notificaciones) | ≥ 90 % | 100 % | Sí |
-| Cobertura con ramas (total `app/`) | ≥ 90 % | 97 % | Sí |
-| Complejidad ciclomática máxima | ≤ 10 por función | 4 (`enviar_recordatorios`) | Sí |
+| Cobertura con ramas (total `app/`) | ≥ 90 % | 100 % | Sí |
+| Complejidad ciclomática máxima | ≤ 10 por función | 5 (`citas_a_recordar`) | Sí |
 | Defectos abiertos | 0 | 0 | Sí |
 
 **Mutaciones manuales (4.3):**

@@ -13,6 +13,8 @@ import { LaboratorioModule } from './laboratorio/laboratorio.module.js';
 import { FacturacionModule } from './facturacion/facturacion.module.js';
 import { HistoriaModule } from './historia/historia.module.js';
 import { PacientesModule } from './pacientes/pacientes.module.js';
+import { ReportesModule } from './reportes/reportes.module.js';
+import { UsuariosModule } from './seguridad/usuarios/usuarios.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -40,6 +42,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     FacturacionModule,
     HistoriaModule,
     PacientesModule,
+    ReportesModule,
+    UsuariosModule,
     ObserveModule.forRoot({
       appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY',
       appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',

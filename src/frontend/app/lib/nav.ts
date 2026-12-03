@@ -58,6 +58,20 @@ export const NAV_ITEMS: NavItem[] = [
     crumb: "Facturación",
     roles: ["cajero", "administrador", "gerencia"],
   },
+  {
+    label: "Reportes",
+    icon: "monitoring",
+    href: "/reportes",
+    crumb: "Reportes gerenciales",
+    roles: ["gerencia", "administrador"],
+  },
+  {
+    label: "Administración",
+    icon: "admin_panel_settings",
+    href: "/administracion",
+    crumb: "Administración",
+    roles: ["administrador"],
+  },
 ];
 
 export const MODULE_CARDS = [
@@ -65,7 +79,9 @@ export const MODULE_CARDS = [
   { label: "Pacientes", href: "/pacientes", icon: "person_search", desc: "Directorio y búsqueda" },
   { label: "Historia clínica", href: "/historia", icon: "clinical_notes", desc: "HCE unificada" },
   { label: "Laboratorio", href: "/laboratorio", icon: "chips", desc: "Órdenes y resultados" },
+  { label: "Reportes", href: "/reportes", icon: "monitoring", desc: "Ocupación, espera, inasistencia e ingresos" },
   { label: "Facturación", href: "/facturacion", icon: "receipt_long", desc: "Comprobantes y convenios" },
+  { label: "Administración", href: "/administracion", icon: "admin_panel_settings", desc: "Usuarios, roles y bitácora" },
 ] as const;
 
 export function navForRole(rol: string): NavItem[] {

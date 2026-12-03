@@ -38,6 +38,18 @@ const nextConfig: NextConfig = {
         destination: "http://localhost:3001/historia/:path*",
       },
       {
+        source: "/reportes-api/:path*",
+        destination: "http://localhost:3001/reportes/:path*",
+      },
+      {
+        source: "/usuarios/:path*",
+        destination: "http://localhost:3001/usuarios/:path*",
+      },
+      {
+        source: "/auditoria/:path*",
+        destination: "http://localhost:3001/auditoria/:path*",
+      },
+      {
         source: "/pacientes-api/:path*",
         destination: "http://localhost:3001/pacientes/:path*",
       },

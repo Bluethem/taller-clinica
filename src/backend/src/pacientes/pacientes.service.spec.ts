@@ -8,7 +8,7 @@ describe('PacientesService.crearPaciente (HU06)', () => {
 
   beforeEach(() => {
     query = vi.fn();
-    service = new PacientesService({ query } as never);
+    service = new PacientesService({ query } as never, { registrar: vi.fn() } as never);
   });
 
   it('rechaza un DNI que no tiene 8 dígitos y no inserta', async () => {
@@ -36,7 +36,7 @@ describe('PacientesService.getFicha', () => {
 
   beforeEach(() => {
     query = vi.fn();
-    service = new PacientesService({ query } as never);
+    service = new PacientesService({ query } as never, { registrar: vi.fn() } as never);
   });
 
   it('lanza NotFoundException si el paciente no existe', async () => {

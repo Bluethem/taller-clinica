@@ -1,6 +1,43 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { AuditoriaService } from '../auditoria/auditoria.service.js';
+import { ActualizarPacienteDto } from './dto/actualizar-paciente.dto.js';
 import { CrearPacienteDto } from './dto/crear-paciente.dto.js';
+import {
+  RegistrarAntecedenteDto,
+  TIPOS_ANTECEDENTE,
+} from './dto/registrar-antecedente.dto.js';
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Campo del DTO de actualización -> columna de pacientes.paciente. */
+const COLUMNAS_EDITABLES: Record<keyof ActualizarPacienteDto, string> = {
+  tipoDocumento: 'tipo_documento',
+  numeroDocumento: 'numero_documento',
+  nombres: 'nombres',
+  apellidoPaterno: 'apellido_paterno',
+  apellidoMaterno: 'apellido_materno',
+  fechaNacimiento: 'fecha_nacimiento',
+  sexo: 'sexo',
+  telefono: 'telefono',
+  email: 'email',
+  direccion: 'direccion',
+  canalRecordatorio: 'canal_recordatorio',
+};
+
+export interface AntecedenteRegistrado {
+  id: string;
+  pacienteId: string;
+  tipo: string;
+  descripcion: string;
+  registradoEn: string;
+}
 
 export interface PacienteDirectorio {
   id: string;
@@ -55,7 +92,10 @@ export interface PacienteFicha {
 
 @Injectable()
 export class PacientesService {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly auditoria: AuditoriaService,
+  ) {}
 
   async getDirectorio(q?: string, filtro?: string): Promise<PacienteDirectorio[]> {
     try {
@@ -296,6 +336,157 @@ export class PacientesService {
       id: pacienteId,
       mensaje: `Paciente ${dto.nombres} ${dto.apellidoPaterno} registrado con éxito con HC generada.`,
     };
+  }
+
+  /**
+   * HU06 · PUT /pacientes/:id — actualiza solo los campos enviados.
+   * Un numeroDocumento sin tipoDocumento se valida como DNI (igual que el alta).
+   */
+  async actualizarPaciente(
+    id: string,
+    dto: ActualizarPacienteDto,
+    usuarioId: string,
+  ): Promise<{ success: boolean; id: string; mensaje: string }> {
+    if (!UUID_PATTERN.test(id)) {
+      throw new BadRequestException('El id del paciente debe ser un UUID válido');
+    }
+
+    const campos = (Object.keys(COLUMNAS_EDITABLES) as Array<keyof ActualizarPacienteDto>)
+      .filter((campo) => dto?.[campo] !== undefined);
+    if (campos.length === 0) {
+      throw new BadRequestException('No se envió ningún dato del paciente para actualizar');
+    }
+
+    if (
+      dto.numeroDocumento !== undefined &&
+      (dto.tipoDocumento ?? 'DNI') === 'DNI' &&
+      !/^\d{8}$/.test(String(dto.numeroDocumento))
+    ) {
+      throw new BadRequestException('El DNI debe tener exactamente 8 dígitos');
+    }
+    for (const campo of ['numeroDocumento', 'nombres', 'apellidoPaterno', 'apellidoMaterno'] as const) {
+      if (dto[campo] !== undefined && !String(dto[campo]).trim()) {
+        throw new BadRequestException(`El campo ${campo} no puede quedar vacío`);
+      }
+    }
+
+    const valores = campos.map((campo) => {
+      const valor = dto[campo];
+      return typeof valor === 'string' ? valor.trim() || null : valor;
+    });
+    const asignaciones = campos.map((campo, i) => `${COLUMNAS_EDITABLES[campo]} = $${i + 1}`);
+
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        // Con PostgreSQL, TypeORM devuelve un UPDATE ... RETURNING como
+        // [filas, cantidad]; el CTE hace que la consulta sea un SELECT y
+        // devuelva solo las filas actualizadas (vacío si el id no existe).
+        const filas: Array<{ id: string }> = await manager.query(
+          `WITH actualizado AS (
+             UPDATE pacientes.paciente
+             SET ${asignaciones.join(', ')}
+             WHERE id = $${campos.length + 1}
+             RETURNING id
+           )
+           SELECT id FROM actualizado`,
+          [...valores, id],
+        );
+        if (filas.length === 0) {
+          throw new NotFoundException('Paciente no encontrado');
+        }
+
+        await this.auditoria.registrar(
+          {
+            usuarioId,
+            accion: 'ESCRITURA',
+            recurso: 'pacientes.paciente',
+            recursoId: id,
+            pacienteId: id,
+            detalle: { accion: 'ACTUALIZAR_PACIENTE', campos },
+          },
+          manager,
+        );
+
+        return { success: true, id, mensaje: 'Datos del paciente actualizados.' };
+      });
+    } catch (err) {
+      throw this.traducirErrorBd(err);
+    }
+  }
+
+  /** HU06 · POST /pacientes/:id/antecedentes */
+  async registrarAntecedente(
+    pacienteId: string,
+    dto: RegistrarAntecedenteDto,
+    usuarioId: string,
+  ): Promise<AntecedenteRegistrado> {
+    if (!UUID_PATTERN.test(pacienteId)) {
+      throw new BadRequestException('El id del paciente debe ser un UUID válido');
+    }
+    if (!TIPOS_ANTECEDENTE.includes(dto?.tipo)) {
+      throw new BadRequestException(
+        `El tipo de antecedente debe ser uno de: ${TIPOS_ANTECEDENTE.join(', ')}`,
+      );
+    }
+    const descripcion = String(dto.descripcion ?? '').trim();
+    if (!descripcion || descripcion.length > 300) {
+      throw new BadRequestException('La descripción es obligatoria y admite hasta 300 caracteres');
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const pacientes: Array<{ id: string }> = await manager.query(
+        `SELECT id FROM pacientes.paciente WHERE id = $1`,
+        [pacienteId],
+      );
+      if (pacientes.length === 0) {
+        throw new NotFoundException('Paciente no encontrado');
+      }
+
+      const [fila]: Array<{ id: string; tipo: string; descripcion: string; registrado_en: Date | string }> =
+        await manager.query(
+          `INSERT INTO pacientes.antecedente (paciente_id, tipo, descripcion, registrado_por)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id, tipo, descripcion, registrado_en`,
+          [pacienteId, dto.tipo, descripcion, usuarioId],
+        );
+
+      await this.auditoria.registrar(
+        {
+          usuarioId,
+          accion: 'ESCRITURA',
+          recurso: 'pacientes.antecedente',
+          recursoId: fila.id,
+          pacienteId,
+          detalle: { accion: 'REGISTRAR_ANTECEDENTE', tipo: dto.tipo },
+        },
+        manager,
+      );
+
+      return {
+        id: fila.id,
+        pacienteId,
+        tipo: fila.tipo,
+        descripcion: fila.descripcion,
+        registradoEn:
+          fila.registrado_en instanceof Date
+            ? fila.registrado_en.toISOString()
+            : String(fila.registrado_en),
+      };
+    });
+  }
+
+  /** Traduce errores de restricciones de PostgreSQL a respuestas HTTP. */
+  private traducirErrorBd(err: unknown): unknown {
+    const code = (err as { code?: string })?.code;
+    if (code === '23505') {
+      return new ConflictException('Ya existe un paciente con ese documento');
+    }
+    if (code === '23514' || code === '22007' || code === '22008' || code === '22P02') {
+      return new BadRequestException(
+        'Los datos no cumplen las reglas del paciente (documento, sexo, fecha o canal de recordatorio con su contacto)',
+      );
+    }
+    return err;
   }
 
   async getFicha(id: string): Promise<PacienteFicha> {

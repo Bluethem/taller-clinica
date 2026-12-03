@@ -27,7 +27,7 @@ SW705 — Taller de Ingeniería de Software I
 | HU-04 Resultado digital laboratorio | 5 | Hecha | 2026-11-22 | PR #13 |
 | HU-05 Comprobante convenio | 5 | Hecha | 2026-11-24 | PR #14 |
 | SC-02 Cancelar cita (antelación mínima) | 3 | Hecha | 2026-11-25 | PR #15 |
-| HU-07 Recordatorio 24 h antes | 5 | En curso | — | PR #16 (esta sesión) |
+| HU-07 Recordatorio 24 h antes | 5 | En curso | — | [PR #12](https://github.com/Bluethem/taller-clinica/pull/12) |
 
 ## 1.3 Resultado del programa
 
@@ -134,7 +134,7 @@ SW705 — Taller de Ingeniería de Software I
 
 | Evidencia | Enlace |
 | :---- | :---- |
-| Pull request HU-07 | (completar tras fusionar PR #16) |
+| Pull request HU-07 | https://github.com/Bluethem/taller-clinica/pull/12 (fusionado 26/11) |
 | Pull request informe | (misma rama o PR docs) |
 | Carpeta métricas | `metricas/` |
 | Etiqueta Sprint 1 | `v0.1.0` en commit previo al laboratorio Python |

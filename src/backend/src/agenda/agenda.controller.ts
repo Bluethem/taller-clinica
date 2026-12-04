@@ -49,6 +49,12 @@ export class AgendaController {
     return this.agendaService.getSlotsDisponibles(medicoId, desde, hasta);
   }
 
+  /** Próximas franjas libres del médico desde ahora (no depende de la semana mostrada). */
+  @Get('slots/:medicoId/proximos')
+  getProximosLibres(@Param('medicoId') medicoId: string, @Query('n') n?: string) {
+    return this.agendaService.getProximosLibres(medicoId, n === undefined ? 5 : Number(n));
+  }
+
   @Get('mis-citas')
   @UseGuards(AuthenticatedGuard, RolesGuard)
   @Roles('medico', 'administrador')

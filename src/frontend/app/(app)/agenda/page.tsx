@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../context/auth-context";
 import { canCreateCitas, isMedico } from "../../lib/nav";
@@ -20,8 +20,8 @@ interface Medico {
   avatarUrl?: string;
 }
 interface Paciente { id: string; tipo_documento: string; numero_documento: string; nombres: string; apellido_paterno: string; apellido_materno: string; fecha_nacimiento: string | null; }
-interface Slot { fecha: string; hora: string; inicio: string; fin: string; disponible: boolean; }
-interface CitaRegistrada { id: string; folio: string; }
+interface Slot { fecha: string; hora: string; inicio: string; fin: string; disponible: boolean; estado?: "libre" | "ocupado" | "pasado"; }
+interface CitaRegistrada { id: string; folio: string; consultorio?: string | null; }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
@@ -35,11 +35,21 @@ async function apiFetch(path: string, opts?: RequestInit) {
   }
 }
 
-// Fecha de inicio de semana base para entorno de demostración (semana de muestra del proyecto: 12-16 Oct 2026)
-const SEMANA_DEMO = new Date("2026-10-12T00:00:00-05:00");
+// ── Fechas en la hora de Lima (UTC-5 fijo, sin horario de verano) ────────────
+const TZ = "America/Lima";
+const MS_DIA = 24 * 60 * 60 * 1000;
 
+/** Fecha YYYY-MM-DD en Lima, sin depender de la zona del navegador. */
 function formatearFecha(d: Date): string {
-  return d.toISOString().split("T")[0];
+  return new Date(d.getTime() - 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+/** Medianoche de Lima del lunes de la semana de `fecha` (sábado y domingo saltan al lunes siguiente). */
+function lunesDeSemana(fecha: Date): Date {
+  const ymd = formatearFecha(fecha);
+  const dia = new Date(`${ymd}T12:00:00Z`).getUTCDay(); // 0=dom … 6=sáb
+  const delta = dia === 0 ? 1 : dia === 6 ? 2 : 1 - dia;
+  return new Date(new Date(`${ymd}T00:00:00-05:00`).getTime() + delta * MS_DIA);
 }
 
 const DIAS = ["Lun", "Mar", "Mié", "Jue", "Vie"];
@@ -84,10 +94,17 @@ function AgendaPageContent() {
   const [medicoId, setMedicoId] = useState<string | null>(null);
 
   // Semana
-  const [semanaInicio, setSemanaInicio] = useState<Date>(SEMANA_DEMO);
+  // La agenda abre en la semana actual (antes estaba fija en una semana de demo de octubre).
+  const semanaActual = useMemo(() => lunesDeSemana(new Date()), []);
+  const [semanaInicio, setSemanaInicio] = useState<Date>(semanaActual);
   const [slots, setSlots] = useState<Slot[]>([]);
   const [slotSeleccionado, setSlotSeleccionado] = useState<Slot | null>(null);
   const [cargandoSlots, setCargandoSlots] = useState(false);
+  const [proximos, setProximos] = useState<Slot[]>([]);
+  // Sube cada vez que hay que volver a pedir la disponibilidad (tras reservar o un 409).
+  const [versionAgenda, setVersionAgenda] = useState(0);
+  // Franja elegida desde "Próximos horarios libres" en otra semana: se selecciona al cargar esa semana.
+  const pendienteRef = useRef<string | null>(null);
 
   useEffect(() => {
     apiFetch("/agenda/especialidades")
@@ -122,14 +139,37 @@ function AgendaPageContent() {
     if (!medicoId) return;
     setCargandoSlots(true);
     const desde = new Date(semanaInicio);
-    const hasta = new Date(semanaInicio);
-    hasta.setDate(hasta.getDate() + 5);
+    const hasta = new Date(semanaInicio.getTime() + 5 * MS_DIA);
     apiFetch(`/agenda/slots/${medicoId}?desde=${desde.toISOString()}&hasta=${hasta.toISOString()}`)
-      .then(r => r.json())
-      .then((data: Slot[]) => { setSlots(data); setSlotSeleccionado(null); })
+      .then(r => (r.ok ? r.json() : []))
+      .then((data: Slot[]) => {
+        setSlots(data);
+        const pendiente = pendienteRef.current;
+        pendienteRef.current = null;
+        setSlotSeleccionado(pendiente ? data.find(s => s.inicio === pendiente && s.disponible) ?? null : null);
+      })
       .catch(() => {})
       .finally(() => setCargandoSlots(false));
-  }, [medicoId, semanaInicio]);
+  }, [medicoId, semanaInicio, versionAgenda]);
+
+  // Próximos horarios libres desde AHORA (el backend busca hasta 4 semanas adelante).
+  useEffect(() => {
+    if (!medicoId) return;
+    apiFetch(`/agenda/slots/${medicoId}/proximos?n=5`)
+      .then(r => (r.ok ? r.json() : []))
+      .then((data: Slot[]) => setProximos(data))
+      .catch(() => setProximos([]));
+  }, [medicoId, versionAgenda]);
+
+  const elegirProximo = (s: Slot) => {
+    const lunes = lunesDeSemana(new Date(s.inicio));
+    if (lunes.getTime() === semanaInicio.getTime()) {
+      setSlotSeleccionado(slots.find(x => x.inicio === s.inicio && x.disponible) ?? s);
+    } else {
+      pendienteRef.current = s.inicio;
+      setSemanaInicio(lunes);
+    }
+  };
 
   // ── Paso 3 – Confirmación ─────────────────────────────────────────────────
   const [motivo, setMotivo] = useState("Control post-operatorio y evaluación de presión arterial");
@@ -156,12 +196,20 @@ function AgendaPageContent() {
       });
       if (!r.ok) {
         const err = await r.json().catch(() => ({}));
-        setErrorConfirm(err.message ?? "Error al registrar la cita. Puede que el horario ya esté ocupado.");
+        setErrorConfirm(
+          r.status === 409
+            ? "Ese horario acaba de ocuparse. Ya aparece bloqueado: vuelve al paso 2 y elige otro."
+            : err.message ?? "Error al registrar la cita.",
+        );
+        // Refresca la grilla para que el horario tomado aparezca bloqueado.
+        setSlotSeleccionado(null);
+        setVersionAgenda(v => v + 1);
         return;
       }
       const data: CitaRegistrada = await r.json();
       setCitaRegistrada(data);
       setToastVisible(true);
+      setVersionAgenda(v => v + 1);
 
       // Limpiar y regresar al Paso 1 después de la confirmación satisfactoria
       setTimeout(() => {
@@ -184,18 +232,19 @@ function AgendaPageContent() {
   // ── Helpers UI ────────────────────────────────────────────────────────────
   const medicoActual = medicos.find(m => m.id === medicoId);
 
+  const diaDeSemana = (diaOffset: number) => new Date(semanaInicio.getTime() + diaOffset * MS_DIA);
+
   const slotsPorDia = (diaOffset: number) => {
-    const fecha = new Date(semanaInicio);
-    fecha.setDate(fecha.getDate() + diaOffset);
-    const fechaStr = formatearFecha(fecha);
+    const fechaStr = formatearFecha(diaDeSemana(diaOffset));
     return slots.filter(s => s.fecha === fechaStr);
   };
 
   const semanaLabel = () => {
-    const fin = new Date(semanaInicio);
-    fin.setDate(fin.getDate() + 4);
-    return `${semanaInicio.toLocaleDateString("es-PE", { day: "2-digit", month: "short" })} – ${fin.toLocaleDateString("es-PE", { day: "2-digit", month: "short", year: "numeric" })}`;
+    const fin = diaDeSemana(4);
+    return `${semanaInicio.toLocaleDateString("es-PE", { day: "2-digit", month: "short", timeZone: TZ })} – ${fin.toLocaleDateString("es-PE", { day: "2-digit", month: "short", year: "numeric", timeZone: TZ })}`;
   };
+  const hoyLima = formatearFecha(new Date());
+  const enSemanaActual = semanaInicio.getTime() <= semanaActual.getTime();
 
   const [misCitas, setMisCitas] = useState<Array<{
     id: string;
@@ -353,7 +402,7 @@ function AgendaPageContent() {
                   <span className="material-symbols-outlined text-[24px] text-tertiary-fixed shrink-0" style={{ fontVariationSettings: "'FILL' 1" }}>check_circle</span>
                   <div className="flex flex-col">
                     <span className="font-label-lg text-label-lg font-bold text-on-tertiary">✓ Cita registrada exitosamente en el sistema</span>
-                    <span className="font-caption text-caption text-tertiary-fixed-dim">Folio: {citaRegistrada?.folio}. Auditoría registrada conforme a Ley N.° 29733.</span>
+                    <span className="font-caption text-caption text-tertiary-fixed-dim">Folio: {citaRegistrada?.folio}{citaRegistrada?.consultorio ? ` · Consultorio ${citaRegistrada.consultorio}` : ""}. Auditoría registrada conforme a Ley N.° 29733.</span>
                   </div>
                 </div>
                 <button onClick={() => setToastVisible(false)} type="button"
@@ -608,7 +657,7 @@ function AgendaPageContent() {
                             <div className="pt-2 border-t border-outline-variant/20 flex items-center justify-between gap-2 mt-auto">
                               <div className="flex items-center gap-1.5 text-on-surface-variant font-label-sm text-label-sm min-w-0">
                                 <span className="material-symbols-outlined text-[16px] text-secondary shrink-0">meeting_room</span>
-                                <span className="truncate text-caption font-medium">{m.consultorio || "Consultorio C-201"}</span>
+                                <span className="truncate text-caption font-medium">{m.consultorio ? `Habitual: ${m.consultorio.replace(/ \(.*\)$/, "")}` : "Consultorio asignado al confirmar"}</span>
                               </div>
 
                               {isSelected ? (
@@ -639,27 +688,33 @@ function AgendaPageContent() {
                             <span className="font-caption text-caption text-on-surface-variant">Franjas de 30 min</span>
                           </div>
                           <div className="flex items-center gap-1">
+                            {!enSemanaActual && (
+                              <button
+                                type="button"
+                                data-testid="agenda-hoy"
+                                className="h-8 px-2 rounded-lg bg-surface-container-lowest text-on-surface font-label-sm text-label-sm hover:bg-surface-container shadow-sm"
+                                onClick={() => setSemanaInicio(semanaActual)}
+                              >
+                                Hoy
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label="Semana anterior"
-                              className="w-8 h-8 rounded-lg bg-surface-container-lowest text-on-surface flex items-center justify-center hover:bg-surface-container shadow-sm"
-                              onClick={() => {
-                                const p = new Date(semanaInicio);
-                                p.setDate(p.getDate() - 7);
-                                setSemanaInicio(p);
-                              }}
+                              data-testid="agenda-semana-anterior"
+                              disabled={enSemanaActual}
+                              title={enSemanaActual ? "No se agenda en semanas pasadas" : undefined}
+                              className="w-8 h-8 rounded-lg bg-surface-container-lowest text-on-surface flex items-center justify-center hover:bg-surface-container shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                              onClick={() => setSemanaInicio(new Date(semanaInicio.getTime() - 7 * MS_DIA))}
                             >
                               <span className="material-symbols-outlined text-[18px]">chevron_left</span>
                             </button>
                             <button
                               type="button"
                               aria-label="Semana siguiente"
+                              data-testid="agenda-semana-siguiente"
                               className="w-8 h-8 rounded-lg bg-surface-container-lowest text-on-surface flex items-center justify-center hover:bg-surface-container shadow-sm"
-                              onClick={() => {
-                                const p = new Date(semanaInicio);
-                                p.setDate(p.getDate() + 7);
-                                setSemanaInicio(p);
-                              }}
+                              onClick={() => setSemanaInicio(new Date(semanaInicio.getTime() + 7 * MS_DIA))}
                             >
                               <span className="material-symbols-outlined text-[18px]">chevron_right</span>
                             </button>
@@ -673,19 +728,20 @@ function AgendaPageContent() {
                             {/* Cabecera días */}
                             <div className="grid grid-cols-5 gap-space-xs text-center">
                               {DIAS.map((d, i) => {
-                                const fecha = new Date(semanaInicio);
-                                fecha.setDate(fecha.getDate() + i);
+                                const fechaStr = formatearFecha(diaDeSemana(i));
                                 const esDiaSeleccionado = slotSeleccionado
-                                  ? slotSeleccionado.fecha === formatearFecha(fecha)
-                                  : i === 0;
+                                  ? slotSeleccionado.fecha === fechaStr
+                                  : fechaStr === hoyLima;
                                 return (
                                   <div
                                     key={d}
+                                    data-testid={`agenda-dia-${fechaStr}`}
                                     className={`p-1.5 rounded-lg font-label-md text-label-md ${
                                       esDiaSeleccionado ? "bg-surface-container text-primary font-bold" : "bg-surface-container-lowest text-on-surface-variant"
                                     }`}
                                   >
-                                    {d} {fecha.getDate()}
+                                    {d} {Number(fechaStr.slice(8, 10))}
+                                    {fechaStr === hoyLima && <span className="block text-[10px] uppercase">Hoy</span>}
                                   </div>
                                 );
                               })}
@@ -701,6 +757,8 @@ function AgendaPageContent() {
                                       <button
                                         key={slot.inicio}
                                         type="button"
+                                        data-testid={`slot-${slot.fecha}-${slot.hora}`}
+                                        data-estado="libre"
                                         onClick={() => setSlotSeleccionado(slot)}
                                         className={`p-2 rounded-xl font-label-sm text-label-sm text-center transition-all ${
                                           seleccionado
@@ -720,10 +778,20 @@ function AgendaPageContent() {
                                     ) : (
                                       <div
                                         key={slot.inicio}
-                                        className="p-2 rounded-xl bg-surface-container-highest text-on-surface-variant/50 font-caption text-caption flex flex-col items-center justify-center cursor-not-allowed"
+                                        data-testid={`slot-${slot.fecha}-${slot.hora}`}
+                                        data-estado={slot.estado === "pasado" ? "pasado" : "ocupado"}
+                                        aria-disabled="true"
+                                        title={slot.estado === "pasado" ? "Este horario ya pasó" : "Horario ya reservado"}
+                                        className={`p-2 rounded-xl font-caption text-caption flex flex-col items-center justify-center cursor-not-allowed ${
+                                          slot.estado === "pasado"
+                                            ? "bg-surface-container text-on-surface-variant/40"
+                                            : "bg-surface-container-highest text-on-surface-variant/60"
+                                        }`}
                                       >
                                         <span className="line-through">{slot.hora}</span>
-                                        <span className="font-label-sm text-[10px] text-outline">Ocupado</span>
+                                        <span className="font-label-sm text-[10px] text-outline">
+                                          {slot.estado === "pasado" ? "Pasado" : "Ocupado"}
+                                        </span>
                                       </div>
                                     );
                                   })}
@@ -747,25 +815,26 @@ function AgendaPageContent() {
                           {medicoActual ? `Dr(a). ${medicoActual.nombres} ${medicoActual.apellidos}` : "Médico seleccionado"}
                         </p>
                         <div className="flex flex-col gap-space-xs">
-                          {slots.filter(s => s.disponible).slice(0, 5).map(s => (
+                          {proximos.map(s => (
                             <button
                               key={s.inicio}
                               type="button"
-                              onClick={() => setSlotSeleccionado(s)}
+                              data-testid={`proximo-${s.fecha}-${s.hora}`}
+                              onClick={() => elegirProximo(s)}
                               className="p-space-sm rounded-xl bg-surface-container-low flex items-center justify-between hover:bg-surface-container cursor-pointer transition-colors"
                             >
                               <div className="flex items-center gap-2">
                                 <span className="w-2.5 h-2.5 rounded-full bg-tertiary"></span>
                                 <span className="font-label-md text-label-md font-semibold text-on-surface">{s.hora} hrs</span>
                                 <span className="font-caption text-caption text-on-surface-variant">
-                                  {new Date(s.inicio).toLocaleDateString("es-PE", { weekday: "short", day: "2-digit", month: "short" })}
+                                  {new Date(s.inicio).toLocaleDateString("es-PE", { weekday: "short", day: "2-digit", month: "short", timeZone: TZ })}
                                 </span>
                               </div>
                               <span className="font-label-sm text-label-sm text-secondary font-semibold">Elegir</span>
                             </button>
                           ))}
-                          {slots.filter(s => s.disponible).length === 0 && !cargandoSlots && (
-                            <p className="text-caption text-on-surface-variant">Sin disponibilidad para esta semana.</p>
+                          {proximos.length === 0 && (
+                            <p className="text-caption text-on-surface-variant">Sin horarios libres en las próximas 4 semanas.</p>
                           )}
                         </div>
                         <div className="bg-surface-container p-space-sm rounded-xl flex items-center gap-space-sm mt-auto">
@@ -808,8 +877,8 @@ function AgendaPageContent() {
                         { label: "Documento:", value: pacienteSeleccionado ? `DNI ${pacienteSeleccionado.numero_documento}` : "—" },
                         { label: "Especialidad:", value: especialidades.find(e => e.id === especialidadId)?.nombre ?? "—" },
                         { label: "Médico Tratante:", value: medicoActual ? `Dr(a). ${medicoActual.nombres} ${medicoActual.apellidos} (${medicoActual.subespecialidad || medicoActual.especialidad})` : "—" },
-                        { label: "Consultorio:", value: medicoActual?.consultorio || "Consultorio C-201 (Pabellón C)" },
-                        { label: "Fecha y Hora:", value: slotSeleccionado ? new Date(slotSeleccionado.inicio).toLocaleString("es-PE", { weekday: "long", day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—", primary: true },
+                        { label: "Consultorio:", value: "Se asigna uno libre a esa hora al confirmar" },
+                        { label: "Fecha y Hora:", value: slotSeleccionado ? new Date(slotSeleccionado.inicio).toLocaleString("es-PE", { weekday: "long", day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: TZ }) : "—", primary: true },
                       ].map(row => (
                         <div key={row.label} className="flex justify-between items-start pt-2 text-body-md font-body-md">
                           <span className="text-on-surface-variant font-medium">{row.label}</span>

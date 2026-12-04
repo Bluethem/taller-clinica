@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../context/auth-context";
+import EditarPacienteModal from "./_components/editar-paciente-modal";
 
 // ── Tipos ────────────────────────────────────────────────────────────────────
 interface PacienteDirectorio {
@@ -228,6 +229,9 @@ function PacientesContent() {
   const [nuevoSeguro, setNuevoSeguro] = useState<string>("Rímac Seguros");
   const [nuevoAlergias, setNuevoAlergias] = useState<string>("");
   const [guardando, setGuardando] = useState<boolean>(false);
+
+  // Modal HU06: editar datos / antecedentes del paciente seleccionado
+  const [modalEditarId, setModalEditarId] = useState<string | null>(null);
 
   // Toast
   const [toast, setToast] = useState<{ titulo: string; cuerpo: string } | null>(null);
@@ -743,12 +747,14 @@ function PacientesContent() {
                         Ficha Rápida del Paciente
                       </h3>
                     </div>
-                    <span
-                      onClick={() => alert(`Editando datos de ${pacienteSeleccionado.nombreCompleto}...`)}
+                    <button
+                      type="button"
+                      data-testid="abrir-editar-paciente"
+                      onClick={() => setModalEditarId(pacienteSeleccionado.id)}
                       className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
                     >
-                      Editar Datos
-                    </span>
+                      {user?.rol === "admision" || user?.rol === "administrador" ? "Editar Datos" : "Antecedentes"}
+                    </button>
                   </div>
 
                   {/* Patient Main Identity Box */}
@@ -1003,6 +1009,19 @@ function PacientesContent() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ── MODAL HU06: EDITAR DATOS Y ANTECEDENTES ───────────────────────────── */}
+      {modalEditarId && (
+        <EditarPacienteModal
+          pacienteId={modalEditarId}
+          rol={user?.rol ?? ""}
+          onClose={() => setModalEditarId(null)}
+          onGuardado={(titulo, cuerpo) => {
+            mostrarNotificacion(titulo, cuerpo);
+            cargarPacientes();
+          }}
+        />
       )}
 
       {/* ── TOAST NOTIFICATION ──────────────────────────────────────────────── */}

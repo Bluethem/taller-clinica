@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { CrearCitaDto } from './dto/crear-cita.dto.js';
 
@@ -94,11 +94,39 @@ export interface Paciente {
 }
 
 export interface SlotDisponible {
-  fecha: string;        // ISO date YYYY-MM-DD
-  hora: string;         // HH:MM
+  fecha: string;        // fecha en Lima, YYYY-MM-DD
+  hora: string;         // HH:MM (Lima)
   inicio: string;       // ISO datetime
   fin: string;          // ISO datetime
-  disponible: boolean;
+  disponible: boolean;  // true solo si está libre y aún no pasó
+  estado: 'libre' | 'ocupado' | 'pasado';
+}
+
+/** Horario estándar de consulta (Lima): franjas de 30 min, sin la hora de almuerzo. */
+const HORAS_CONSULTA = [
+  '08:00', '08:30', '09:00', '09:30', '10:00', '10:30',
+  '11:00', '11:30', '14:00', '14:30', '15:00', '15:30',
+  '16:00', '16:30', '17:00', '17:30',
+];
+const MINUTOS_FRANJA = 30;
+/** Perú no usa horario de verano: Lima es siempre UTC-5. */
+const OFFSET_LIMA = '-05:00';
+const MS_DIA = 24 * 60 * 60 * 1000;
+/** Tope de búsqueda de "próximos horarios libres". */
+const DIAS_BUSQUEDA_PROXIMOS = 28;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Fecha YYYY-MM-DD en Lima de un instante, sin depender de la zona del servidor. */
+export function fechaLima(instante: Date): string {
+  return new Date(instante.getTime() - 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function fechaValida(valor: string | undefined, campo: string): Date {
+  const d = new Date(valor ?? '');
+  if (!valor || Number.isNaN(d.getTime())) {
+    throw new BadRequestException(`${campo} debe ser una fecha ISO válida.`);
+  }
+  return d;
 }
 
 
@@ -153,55 +181,103 @@ export class AgendaService {
     return rows;
   }
 
-  async getSlotsDisponibles(medicoId: string, fechaInicio: string, fechaFin: string): Promise<SlotDisponible[]> {
-    // Horario estándar: 08:00 a 17:30, franjas de 30 minutos
-    const slots: SlotDisponible[] = [];
-    const horas = [
-      '08:00', '08:30', '09:00', '09:30', '10:00', '10:30',
-      '11:00', '11:30', '14:00', '14:30', '15:00', '15:30',
-      '16:00', '16:30', '17:00', '17:30',
-    ];
-
-    // Citas ocupadas del médico en el rango
-    const citasOcupadas = await this.dataSource.query(
-      `SELECT inicio, fin FROM agenda.cita
-       WHERE medico_id = $1
-         AND inicio >= $2::timestamptz
-         AND inicio < $3::timestamptz
-         AND estado != 'cancelada'`,
-      [medicoId, fechaInicio, fechaFin],
-    );
-
-    const ocupadas = new Set(
-      citasOcupadas.map((c: { inicio: string }) => new Date(c.inicio).toISOString()),
-    );
-
-    // Generar slots día por día dentro del rango (lunes a viernes)
-    const inicio = new Date(fechaInicio);
-    const fin = new Date(fechaFin);
-
-    for (let d = new Date(inicio); d < fin; d.setDate(d.getDate() + 1)) {
-      const diaSemana = d.getDay(); // 0=dom, 6=sab
-      if (diaSemana === 0 || diaSemana === 6) continue;
-
-      const fechaStr = d.toISOString().split('T')[0];
-
-      for (const hora of horas) {
-        const [_h, _m] = hora.split(':').map(Number);
-        const slotInicio = new Date(`${fechaStr}T${hora}:00-05:00`); // Lima UTC-5
-        const slotFin = new Date(slotInicio.getTime() + 30 * 60 * 1000);
-
-        slots.push({
-          fecha: fechaStr,
-          hora,
-          inicio: slotInicio.toISOString(),
-          fin: slotFin.toISOString(),
-          disponible: !ocupadas.has(slotInicio.toISOString()),
-        });
-      }
+  /**
+   * Franjas de un médico entre `desde` y `hasta`. Una franja es `ocupado` si se
+   * SOLAPA con una cita no cancelada (no solo si empieza a la misma hora) y
+   * `pasado` si ya empezó: ninguna de las dos se puede reservar.
+   */
+  async getSlotsDisponibles(
+    medicoId: string,
+    desde: string,
+    hasta: string,
+    ahora: Date = new Date(),
+  ): Promise<SlotDisponible[]> {
+    if (!UUID.test(medicoId ?? '')) {
+      throw new BadRequestException('medicoId no es válido.');
+    }
+    const ini = fechaValida(desde, 'desde');
+    const fin = fechaValida(hasta, 'hasta');
+    if (fin <= ini) {
+      throw new BadRequestException('hasta debe ser posterior a desde.');
+    }
+    if (fin.getTime() - ini.getTime() > 62 * MS_DIA) {
+      throw new BadRequestException('El rango no puede superar 62 días.');
     }
 
+    // Citas que se cruzan con el rango (también las que empezaron antes de `desde`).
+    const citas: Array<{ inicio: string | Date; fin: string | Date }> = await this.dataSource.query(
+      `SELECT inicio, fin FROM agenda.cita
+       WHERE medico_id = $1
+         AND inicio < $3::timestamptz
+         AND fin > $2::timestamptz
+         AND estado <> 'cancelada'`,
+      [medicoId, ini.toISOString(), fin.toISOString()],
+    );
+    const ocupadas = citas.map((c) => ({
+      ini: new Date(c.inicio).getTime(),
+      fin: new Date(c.fin).getTime(),
+    }));
+
+    // Consultorios ocupados por CUALQUIER médico: si a una hora no queda ninguno
+    // libre, la franja tampoco se puede reservar.
+    const [{ total }]: Array<{ total: number }> = await this.dataSource.query(
+      `SELECT count(*)::int AS total FROM agenda.consultorio`,
+    );
+    const usoConsultorios: Array<{ consultorio_id: number; inicio: string | Date; fin: string | Date }> =
+      await this.dataSource.query(
+        `SELECT consultorio_id, inicio, fin FROM agenda.cita
+         WHERE inicio < $2::timestamptz AND fin > $1::timestamptz AND estado <> 'cancelada'`,
+        [ini.toISOString(), fin.toISOString()],
+      );
+    const sinConsultorio = (a: number, b: number) =>
+      total > 0 &&
+      new Set(
+        usoConsultorios
+          .filter((c) => new Date(c.inicio).getTime() < b && new Date(c.fin).getTime() > a)
+          .map((c) => c.consultorio_id),
+      ).size >= total;
+
+    const slots: SlotDisponible[] = [];
+    // Recorre los días según el calendario de Lima (lunes a viernes).
+    for (let dia = fechaLima(ini); ; ) {
+      const medianoche = new Date(`${dia}T00:00:00${OFFSET_LIMA}`);
+      if (medianoche >= fin) break;
+      const diaSemana = new Date(`${dia}T12:00:00Z`).getUTCDay(); // 0=dom, 6=sáb
+      if (diaSemana !== 0 && diaSemana !== 6) {
+        for (const hora of HORAS_CONSULTA) {
+          const slotIni = new Date(`${dia}T${hora}:00${OFFSET_LIMA}`);
+          const slotFin = new Date(slotIni.getTime() + MINUTOS_FRANJA * 60 * 1000);
+          if (slotIni < ini || slotIni >= fin) continue;
+          const ocupado =
+            ocupadas.some((c) => c.ini < slotFin.getTime() && c.fin > slotIni.getTime()) ||
+            sinConsultorio(slotIni.getTime(), slotFin.getTime());
+          const pasado = slotIni.getTime() <= ahora.getTime();
+          const estado = ocupado ? 'ocupado' : pasado ? 'pasado' : 'libre';
+          slots.push({
+            fecha: dia,
+            hora,
+            inicio: slotIni.toISOString(),
+            fin: slotFin.toISOString(),
+            disponible: estado === 'libre',
+            estado,
+          });
+        }
+      }
+      dia = fechaLima(new Date(medianoche.getTime() + MS_DIA + 12 * 60 * 60 * 1000));
+    }
     return slots;
+  }
+
+  /** Próximas `n` franjas libres desde ahora (hasta 4 semanas adelante), sin importar la semana mostrada. */
+  async getProximosLibres(
+    medicoId: string,
+    n = 5,
+    ahora: Date = new Date(),
+  ): Promise<SlotDisponible[]> {
+    const cantidad = Math.min(Math.max(Math.trunc(Number(n)) || 5, 1), 20);
+    const hasta = new Date(ahora.getTime() + DIAS_BUSQUEDA_PROXIMOS * MS_DIA);
+    const slots = await this.getSlotsDisponibles(medicoId, ahora.toISOString(), hasta.toISOString(), ahora);
+    return slots.filter((s) => s.disponible).slice(0, cantidad);
   }
 
   async getMisCitas(usuarioId: string, diaIso?: string): Promise<
@@ -271,30 +347,49 @@ export class AgendaService {
     }));
   }
 
-  async crearCita(dto: CrearCitaDto, usuarioId: string): Promise<{ id: string; folio: string }> {
-    const inicio = new Date(dto.inicio);
-    const fin = new Date(inicio.getTime() + 30 * 60 * 1000);
+  async crearCita(
+    dto: CrearCitaDto,
+    usuarioId: string,
+    ahora: Date = new Date(),
+  ): Promise<{ id: string; folio: string; consultorio: string | null }> {
+    const inicio = fechaValida(dto?.inicio, 'inicio');
+    if (inicio.getTime() <= ahora.getTime()) {
+      throw new BadRequestException('No se puede agendar una cita en un horario que ya pasó.');
+    }
+    const fin = new Date(inicio.getTime() + MINUTOS_FRANJA * 60 * 1000);
 
-    // Obtener consultorio del médico (primer consultorio del piso del médico o C-101 por defecto)
-    const consultorios = await this.dataSource.query(
-      `SELECT id FROM agenda.consultorio ORDER BY id LIMIT 1`,
-    );
-    const consultorioId = consultorios[0]?.id ?? 1;
-
-    let result: { id: string }[];
+    // Antes se usaba SIEMPRE el primer consultorio (C-101): como la BD impide dos
+    // citas a la vez en un consultorio, dos médicos distintos no podían atender a
+    // la misma hora (409 aunque la grilla del médico mostrara el horario libre).
+    // Ahora se toma un consultorio libre en ese horario, de preferencia el último
+    // que usó el médico. Las restricciones EXCLUDE siguen protegiendo la concurrencia.
+    let result: { id: string; consultorio_id: number }[];
     try {
       result = await this.dataSource.query(
-        `INSERT INTO agenda.cita (paciente_id, medico_id, consultorio_id, inicio, fin, motivo, estado, creado_por)
-         VALUES ($1, $2, $3, $4, $5, $6, 'programada', $7)
-         RETURNING id`,
+        `WITH libre AS (
+           SELECT k.id
+             FROM agenda.consultorio k
+            WHERE NOT EXISTS (
+                    SELECT 1 FROM agenda.cita c
+                     WHERE c.consultorio_id = k.id
+                       AND c.estado <> 'cancelada'
+                       AND tstzrange(c.inicio, c.fin, '[)') && tstzrange($4::timestamptz, $5::timestamptz, '[)'))
+            ORDER BY (k.id = (SELECT c2.consultorio_id FROM agenda.cita c2
+                               WHERE c2.medico_id = $2 ORDER BY c2.inicio DESC LIMIT 1)) DESC NULLS LAST,
+                     k.id
+            LIMIT 1
+         )
+         INSERT INTO agenda.cita (paciente_id, medico_id, consultorio_id, inicio, fin, motivo, estado, creado_por)
+         SELECT $1, $2, libre.id, $4, $5, $6, 'programada', $3
+           FROM libre
+         RETURNING id, consultorio_id`,
         [
           dto.pacienteId,
           dto.medicoId,
-          consultorioId,
+          usuarioId,
           inicio.toISOString(),
           fin.toISOString(),
           dto.motivo,
-          usuarioId,
         ],
       );
     } catch (e) {
@@ -303,8 +398,16 @@ export class AgendaService {
       }
       throw e;
     }
+    if (result.length === 0) {
+      throw new ConflictException('Horario no disponible: no hay consultorios libres a esa hora.');
+    }
 
     const citaId: string = result[0].id;
+    const [k]: Array<{ codigo: string }> = await this.dataSource.query(
+      `SELECT codigo FROM agenda.consultorio WHERE id = $1`,
+      [result[0].consultorio_id],
+    );
+    const consultorio = k?.codigo ?? null;
     // Folio legible tipo CIT-YYYY-XXXX
     const folio = `CIT-${new Date().getFullYear()}-${Math.floor(Math.random() * 9000) + 1000}`;
 
@@ -324,7 +427,7 @@ export class AgendaService {
       console.error('Auditoría cita:', err);
     }
 
-    return { id: citaId, folio };
+    return { id: citaId, folio, consultorio };
   }
 }
 

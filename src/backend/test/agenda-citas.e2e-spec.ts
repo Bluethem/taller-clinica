@@ -50,6 +50,8 @@ describe('Agenda: creación de citas (HU01)', () => {
     expect(response.body).toEqual({
       id: expect.any(String),
       folio: expect.stringMatching(/^CIT-\d{4}-\d{4}$/),
+      // Consultorio libre asignado a esa hora (antes era siempre el primero).
+      consultorio: expect.stringMatching(/^C-\d+/),
     });
   });
 

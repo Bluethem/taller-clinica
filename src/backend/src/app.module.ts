@@ -18,6 +18,10 @@ import { UsuariosModule } from './seguridad/usuarios/usuarios.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
+const observeEnabled =
+  Boolean(process.env.OBSERVE_APP_KEY) &&
+  Boolean(process.env.OBSERVE_APP_SECRET);
+
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -32,6 +36,10 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         url: config.getOrThrow<string>('DATABASE_URL'),
         synchronize: false,
         autoLoadEntities: true,
+        connectTimeoutMS: 10000,
+        extra: {
+          connectionTimeoutMillis: 10000,
+        },
       }),
     }),
     TerminusModule,
@@ -44,11 +52,15 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     PacientesModule,
     ReportesModule,
     UsuariosModule,
-    ObserveModule.forRoot({
-      appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY',
-      appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
-      serviceId: 'backend',
-    }),
+    ...(observeEnabled
+      ? [
+          ObserveModule.forRoot({
+            appKey: process.env.OBSERVE_APP_KEY!,
+            appSecret: process.env.OBSERVE_APP_SECRET!,
+            serviceId: 'backend',
+          }),
+        ]
+      : []),
   ],
   controllers: [AppController, HealthController],
   providers: [AppService],

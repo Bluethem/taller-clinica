@@ -262,7 +262,7 @@ const HISTORIA_DEMO: HistoriaData = {
   ],
 };
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+const API = process.env.NEXT_PUBLIC_API_URL || "";
 
 async function apiFetch(path: string, opts?: RequestInit) {
   const requestOptions = { credentials: "include" as const, ...opts };

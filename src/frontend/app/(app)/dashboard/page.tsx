@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "../../context/auth-context";
 import { MODULE_CARDS, canCreateCitas, isMedico, navForRole } from "../../lib/nav";
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+const API = process.env.NEXT_PUBLIC_API_URL || "";
 
 async function apiFetch(path: string, opts?: RequestInit) {
   const requestOptions = { credentials: "include" as const, ...opts };

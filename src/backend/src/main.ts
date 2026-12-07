@@ -5,9 +5,13 @@ import { AppModule, ObserveInstrument } from './app.module.js';
 import { createSessionOptions } from './seguridad/session.config.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
-    instrument: ObserveInstrument,
-  });
+  const observeEnabled =
+    Boolean(process.env.OBSERVE_APP_KEY) &&
+    Boolean(process.env.OBSERVE_APP_SECRET);
+  const app = await NestFactory.create(
+    AppModule,
+    observeEnabled ? { instrument: ObserveInstrument } : {},
+  );
 
   const corsOrigin = process.env.CORS_ORIGIN ?? 'http://localhost:3000';
   app.enableCors({
@@ -22,4 +26,4 @@ async function bootstrap() {
   const port = Number(process.env.PORT ?? 3001);
   await app.listen(port);
 }
-await bootstrap();
+void bootstrap();

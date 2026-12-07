@@ -42,6 +42,7 @@ export function createSessionOptions(
     resave: false,
     saveUninitialized: false,
     rolling: true,
+    proxy: true,
     store: new PgSessionStore({
       conString: databaseUrl(env),
       schemaName: 'seguridad',

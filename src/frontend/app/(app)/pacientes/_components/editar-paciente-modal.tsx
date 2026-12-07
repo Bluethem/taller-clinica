@@ -142,7 +142,7 @@ export default function EditarPacienteModal({ pacienteId, rol, onClose, onGuarda
     setCargando(true);
     setErrorCarga(null);
     try {
-      const res = await apiFetch(`/pacientes/${id}`, undefined, `/pacientes-api/${id}`);
+      const res = await apiFetch(`/pacientes-api/${id}`);
       if (!res.ok) {
         setErrorCarga(
           res.status === 404 || res.status === 400
@@ -197,11 +197,11 @@ export default function EditarPacienteModal({ pacienteId, rol, onClose, onGuarda
     setGuardando(true);
     setErrorDatos(null);
     try {
-      const res = await apiFetch(
-        `/pacientes/${id}`,
-        { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cambios) },
-        `/pacientes-api/${id}`,
-      );
+      const res = await apiFetch(`/pacientes-api/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cambios),
+      });
       if (!res.ok) {
         setErrorDatos(await mensajeDeError(res));
         return;
@@ -231,11 +231,11 @@ export default function EditarPacienteModal({ pacienteId, rol, onClose, onGuarda
     setGuardandoAnt(true);
     setErrorAnt(null);
     try {
-      const res = await apiFetch(
-        `/pacientes/${id}/antecedentes`,
-        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tipo: tipoAnt, descripcion }) },
-        `/pacientes-api/${id}/antecedentes`,
-      );
+      const res = await apiFetch(`/pacientes-api/${id}/antecedentes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tipo: tipoAnt, descripcion }),
+      });
       if (!res.ok) {
         setErrorAnt(await mensajeDeError(res));
         return;

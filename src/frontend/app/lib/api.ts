@@ -1,4 +1,4 @@
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+const API = process.env.NEXT_PUBLIC_API_URL || "";
 
 /** fetch con la cookie de sesión; si el API directo no responde, usa el rewrite de Next. */
 export async function apiFetch(path: string, opts?: RequestInit, fallbackPath = path) {

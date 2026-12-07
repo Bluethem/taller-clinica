@@ -93,7 +93,7 @@ export default function ReportesPage() {
     setError(null);
     try {
       const qs = `?desde=${encodeURIComponent(d)}&hasta=${encodeURIComponent(h)}`;
-      const r = await apiFetch(`/reportes/resumen${qs}`, undefined, `/reportes-api/resumen${qs}`);
+      const r = await apiFetch(`/reportes-api/resumen${qs}`);
       if (!r.ok) {
         setDatos(null);
         setError(await mensajeError(r));

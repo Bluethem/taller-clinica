@@ -192,7 +192,7 @@ const PACIENTES_BASE: PacienteDirectorio[] = [
   },
 ];
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+const API = process.env.NEXT_PUBLIC_API_URL || "";
 
 async function apiFetch(path: string, opts?: RequestInit) {
   const requestOptions = { credentials: "include" as const, ...opts };
@@ -248,7 +248,7 @@ function PacientesContent() {
   // Cargar lista desde backend
   const cargarPacientes = useCallback(async () => {
     try {
-      const res = await apiFetch("/pacientes");
+      const res = await apiFetch("/pacientes-api");
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0) {
@@ -360,7 +360,7 @@ function PacientesContent() {
     };
 
     try {
-      const res = await apiFetch("/pacientes", {
+      const res = await apiFetch("/pacientes-api", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),

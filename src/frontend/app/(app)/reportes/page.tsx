@@ -3,30 +3,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../../context/auth-context";
 import { apiFetch, mensajeError } from "../../lib/api";
+import { useAvisos } from "../../components/avisos";
+import { exportarPdf, exportarSvg, fmtMes, soles, type ReporteExportable } from "./exportar";
 
-interface Resumen {
-  periodo: { desde: string; hasta: string };
-  kpis: {
-    citasProgramadas: number;
-    inasistencias: number;
-    pctInasistencia: number | null;
-    esperaPromedioMin: number | null;
-    totalFacturado: number;
-    totalCopagos: number;
-  };
-  inasistencia: { mes: string; citasProgramadas: number; inasistencias: number; pctInasistencia: number }[];
-  tiempoEspera: { mes: string; especialidad: string; atenciones: number; esperaPromMin: number }[];
-  ocupacion: { consultorio: string; dias: number; citas: number; horasReservadas: number }[];
-  ingresos: { mes: string; convenio: string; facturado: number; copagos: number }[];
-}
-
-const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "set", "oct", "nov", "dic"];
-const fmtMes = (m: string) => {
-  const [y, mm] = m.split("-");
-  return `${MESES[Number(mm) - 1]} ${y}`;
-};
-const soles = (n: number) =>
-  `S/ ${n.toLocaleString("es-PE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+type Resumen = ReporteExportable;
 
 function mesRelativo(delta: number): string {
   const d = new Date();
@@ -87,6 +67,22 @@ export default function ReportesPage() {
   const [datos, setDatos] = useState<Resumen | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cargando, setCargando] = useState(false);
+  const [exportando, setExportando] = useState<"pdf" | "svg" | null>(null);
+  const { avisar } = useAvisos();
+
+  const exportar = async (formato: "pdf" | "svg") => {
+    if (!datos) return;
+    setExportando(formato);
+    try {
+      if (formato === "pdf") await exportarPdf(datos);
+      else exportarSvg(datos);
+      avisar("exito", "Reporte exportado", `Se descargó el reporte en ${formato.toUpperCase()}.`);
+    } catch (e) {
+      avisar("error", "No se pudo exportar", e instanceof Error ? e.message : "Intente de nuevo.");
+    } finally {
+      setExportando(null);
+    }
+  };
 
   const consultar = useCallback(async (d: string, h: string) => {
     setCargando(true);
@@ -164,6 +160,30 @@ export default function ReportesPage() {
             <span className="material-symbols-outlined text-[18px]">search</span>
             {cargando ? "Consultando…" : "Consultar"}
           </button>
+          <div className="flex items-end gap-space-xs" role="group" aria-label="Exportar reporte">
+            <button
+              data-testid="reportes-exportar-pdf"
+              type="button"
+              onClick={() => exportar("pdf")}
+              disabled={!datos || cargando || exportando !== null}
+              title={datos ? "Descargar el reporte del periodo en PDF" : "Consulte un periodo para exportar"}
+              className="min-h-[44px] px-space-md rounded-lg border border-primary text-primary bg-surface-container-lowest font-label-md text-label-md flex items-center gap-space-xs hover:bg-primary/5 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <span className="material-symbols-outlined text-[18px]">picture_as_pdf</span>
+              {exportando === "pdf" ? "Generando…" : "Exportar PDF"}
+            </button>
+            <button
+              data-testid="reportes-exportar-svg"
+              type="button"
+              onClick={() => exportar("svg")}
+              disabled={!datos || cargando || exportando !== null}
+              title={datos ? "Descargar el reporte del periodo en SVG" : "Consulte un periodo para exportar"}
+              className="min-h-[44px] px-space-md rounded-lg border border-primary text-primary bg-surface-container-lowest font-label-md text-label-md flex items-center gap-space-xs hover:bg-primary/5 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <span className="material-symbols-outlined text-[18px]">image</span>
+              {exportando === "svg" ? "Generando…" : "Exportar SVG"}
+            </button>
+          </div>
         </form>
       </section>
 

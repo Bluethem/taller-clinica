@@ -3,6 +3,9 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../context/auth-context";
+import { apiFetch, mensajeError } from "../../lib/api";
+import { useHydrated } from "../../lib/use-hydrated";
+import { useAvisos } from "../../components/avisos";
 
 interface OrdenLaboratorio {
   ordenId: string;
@@ -11,7 +14,7 @@ interface OrdenLaboratorio {
   pacienteId: string;
   pacienteNombre: string;
   pacienteDni: string;
-  pacienteEdad: number;
+  pacienteEdad: number | null;
   examenId?: number;
   examenCodigo?: string;
   examenNombre: string;
@@ -24,139 +27,52 @@ interface OrdenLaboratorio {
   tubo: string;
   muestra: string;
   fechaToma: string;
-  bioquimico: string;
+  bioquimico: string | null;
   valores: {
-    colTotal: number;
-    trigliceridos: number;
-    colHdl: number;
-    colLdl: number;
+    colTotal: number | null;
+    trigliceridos: number | null;
+    colHdl: number | null;
+    colLdl: number | null;
   };
   resultadoValor?: string;
   resultadoUnidad?: string;
   resultadoRango?: string;
   observaciones: string;
+  rechazo?: { motivo: string; en: string; por: string } | null;
 }
 
-const ORDENES_DEMO: OrdenLaboratorio[] = [
-  {
-    ordenId: "60000000-0000-7000-8000-000000000001",
-    ordenItemId: "61000000-0000-7000-8000-000000000001",
-    codigoOrden: "ORD-LAB-2026-1049",
-    pacienteId: "20000000-0000-7000-8000-000000000001",
-    pacienteNombre: "Mariana Torres Quispe",
-    pacienteDni: "70000001",
-    pacienteEdad: 38,
-    examenNombre: "Perfil Lipídico",
-    examenDetalle: "Colesterol total, HDL, LDL, Triglicéridos",
-    medicoNombre: "Dr. Andrés Huamán (Cardio)",
-    prioridad: "en_proceso",
-    tiempo: "2h · Normal",
-    estado: "en_proceso",
-    hc: "984022-A",
-    tubo: "Tubo Vacutainer Tapa Roja (Gel)",
-    muestra: "Suero sanguíneo",
-    fechaToma: "Hoy, 07:30 hrs",
-    bioquimico: "Lic. Patricia Morales (CQFP 1482)",
-    valores: {
-      colTotal: 215,
-      trigliceridos: 160,
-      colHdl: 48,
-      colLdl: 135,
-    },
-    observaciones: "Muestra sin hemólisis ni lipemia visible. Valores concordantes con historial previo.",
-  },
-  {
-    ordenId: "60000000-0000-7000-8000-000000000002",
-    ordenItemId: "61000000-0000-7000-8000-000000000002",
-    codigoOrden: "ORD-LAB-2026-1048",
-    pacienteId: "20000000-0000-7000-8000-000000000002",
-    pacienteNombre: "Carlos Benavides Ruiz",
-    pacienteDni: "45192834",
-    pacienteEdad: 52,
-    examenNombre: "Glucosa en ayunas + Hemoglobina Glicosilada",
-    examenDetalle: "Glucosa basal y HbA1c",
-    medicoNombre: "Dr. Mendoza",
-    prioridad: "urgente",
-    tiempo: "3h",
-    estado: "urgente",
-    hc: "942011-B",
-    tubo: "Tubo Vacutainer Tapa Gris (Fluoruro)",
-    muestra: "Plasma fluorado",
-    fechaToma: "Hoy, 08:15 hrs",
-    bioquimico: "Lic. Patricia Morales (CQFP 1482)",
-    valores: {
-      colTotal: 190,
-      trigliceridos: 140,
-      colHdl: 55,
-      colLdl: 98,
-    },
-    observaciones: "Paciente en ayunas de 10 horas. Sin interferencias analíticas.",
-  },
-  {
-    ordenId: "60000000-0000-7000-8000-000000000003",
-    ordenItemId: "61000000-0000-7000-8000-000000000003",
-    codigoOrden: "ORD-LAB-2026-1047",
-    pacienteId: "20000000-0000-7000-8000-000000000003",
-    pacienteNombre: "Rosa Flores Poma",
-    pacienteDni: "10294857",
-    pacienteEdad: 64,
-    examenNombre: "Hemograma Completo Automatizado + Plaquetas",
-    examenDetalle: "Fórmula leucocitaria y recuento plaquetario",
-    medicoNombre: "Dra. Valdivia",
-    prioridad: "rutina",
-    tiempo: "4h",
-    estado: "rutina",
-    hc: "915033-C",
-    tubo: "Tubo Vacutainer Tapa Lila (EDTA K2)",
-    muestra: "Sangre total con EDTA",
-    fechaToma: "Hoy, 09:00 hrs",
-    bioquimico: "Lic. Patricia Morales (CQFP 1482)",
-    valores: {
-      colTotal: 180,
-      trigliceridos: 130,
-      colHdl: 60,
-      colLdl: 94,
-    },
-    observaciones: "Muestra homogénea sin microcoágulos.",
-  },
-];
-
-const API = process.env.NEXT_PUBLIC_API_URL || "";
-
-async function apiFetch(path: string, opts?: RequestInit) {
-  const requestOptions = { credentials: "include" as const, ...opts };
-  try {
-    return await fetch(`${API}${path}`, requestOptions);
-  } catch {
-    return fetch(path, requestOptions);
-  }
-}
+/** Muestra un valor numérico del formulario; NaN = campo vacío. */
+const mostrar = (n: number) => (Number.isNaN(n) ? "—" : n);
+const desdeInput = (v: string) => (v === "" ? NaN : Number(v));
 
 function LaboratorioContent() {
   const { user, loading } = useAuth();
   const router = useRouter();
 
-  const [ordenes, setOrdenes] = useState<OrdenLaboratorio[]>(ORDENES_DEMO);
-  const [selectedId, setSelectedId] = useState<string>("60000000-0000-7000-8000-000000000001");
+  const hydrated = useHydrated();
+  const { avisar, confirmar } = useAvisos();
+  const [rechazando, setRechazando] = useState(false);
+  const [ordenes, setOrdenes] = useState<OrdenLaboratorio[]>([]);
+  const [cargandoCola, setCargandoCola] = useState(true);
+  const [errorCola, setErrorCola] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState<string>("");
   const [filtro, setFiltro] = useState<"todas" | "urgente" | "rutina">("todas");
 
   // Formulario de valores para la orden activa
-  const [colTotal, setColTotal] = useState<number>(215);
-  const [trigliceridos, setTrigliceridos] = useState<number>(160);
-  const [colHdl, setColHdl] = useState<number>(48);
-  const [colLdl, setColLdl] = useState<number>(135);
+  const [colTotal, setColTotal] = useState<number>(NaN);
+  const [trigliceridos, setTrigliceridos] = useState<number>(NaN);
+  const [colHdl, setColHdl] = useState<number>(NaN);
+  const [colLdl, setColLdl] = useState<number>(NaN);
 
   // Estados para otros exámenes (Glucosa, Hemograma, etc.)
-  const [glucosaValor, setGlucosaValor] = useState<number>(92);
-  const [hbValor, setHbValor] = useState<number>(13.5);
-  const [leuValor, setLeuValor] = useState<number>(7200);
-  const [plaqValor, setPlaqValor] = useState<number>(240000);
+  const [glucosaValor, setGlucosaValor] = useState<number>(NaN);
+  const [hbValor, setHbValor] = useState<number>(NaN);
+  const [leuValor, setLeuValor] = useState<number>(NaN);
+  const [plaqValor, setPlaqValor] = useState<number>(NaN);
   const [resultadoTexto, setResultadoTexto] = useState<string>("");
 
-  const [observaciones, setObservaciones] = useState<string>(
-    "Muestra sin hemólisis ni lipemia visible. Valores concordantes con historial previo."
-  );
+  const [observaciones, setObservaciones] = useState<string>("");
 
   const [guardando, setGuardando] = useState<boolean>(false);
   const [toastVisible, setToastVisible] = useState<boolean>(false);
@@ -191,12 +107,12 @@ function LaboratorioContent() {
         validos.push(f);
       }
     });
-    if (errores.length) alert("Archivos rechazados:\n" + errores.join("\n"));
+    if (errores.length) avisar("error", "Archivos no adjuntados", errores.join("\n"));
     setArchivosAdjuntos((prev) => ({
       ...prev,
       [itemId]: [...(prev[itemId] ?? []), ...validos],
     }));
-  }, [TIPOS_PERMITIDOS]);
+  }, [TIPOS_PERMITIDOS, avisar]);
 
   const eliminarAdjunto = (idx: number, itemId: string) =>
     setArchivosAdjuntos((prev) => ({
@@ -208,41 +124,39 @@ function LaboratorioContent() {
     if (!loading && !user) router.replace("/");
   }, [loading, user, router]);
 
-  // Cargar órdenes del backend
+  // Cargar órdenes del backend (sin cola de respaldo inventada)
   const cargarOrdenes = useCallback(async () => {
+    setCargandoCola(true);
     try {
       const res = await apiFetch("/laboratorio/ordenes");
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
-          setOrdenes(data);
-          // Si no hay seleccionado o el seleccionado no existe en data, tomar el primero
-          if (!selectedId || !data.some((d: OrdenLaboratorio) => d.ordenItemId === selectedId)) {
-            setSelectedId(data[0].ordenItemId);
-          }
-        }
-      }
-    } catch {
-      // Si falla la red, usar ORDENES_DEMO
+      if (!res.ok) throw new Error(await mensajeError(res));
+      const data = await res.json();
+      setOrdenes(Array.isArray(data) ? data : []);
+      setErrorCola(null);
+    } catch (e) {
+      setOrdenes([]);
+      setErrorCola(e instanceof Error ? e.message : "No se pudo cargar la cola de laboratorio.");
+    } finally {
+      setCargandoCola(false);
     }
-  }, [selectedId]);
+  }, []);
 
   useEffect(() => {
     cargarOrdenes();
   }, [cargarOrdenes]);
 
-  // Orden activa
+  // Orden activa: la elegida o, si no hay, la primera de la cola
   const ordenActiva = useMemo(() => {
-    return ordenes.find((o) => o.ordenItemId === selectedId) || ordenes[0] || ORDENES_DEMO[0];
+    return ordenes.find((o) => o.ordenItemId === selectedId) ?? ordenes[0] ?? null;
   }, [ordenes, selectedId]);
 
   // Al cambiar de orden activa, refrescar campos
   const seleccionarOrden = (orden: OrdenLaboratorio) => {
     setSelectedId(orden.ordenItemId);
-    setColTotal(orden.valores?.colTotal ?? 200);
-    setTrigliceridos(orden.valores?.trigliceridos ?? 150);
-    setColHdl(orden.valores?.colHdl ?? 50);
-    setColLdl(orden.valores?.colLdl ?? 100);
+    setColTotal(orden.valores?.colTotal ?? NaN);
+    setTrigliceridos(orden.valores?.trigliceridos ?? NaN);
+    setColHdl(orden.valores?.colHdl ?? NaN);
+    setColLdl(orden.valores?.colLdl ?? NaN);
     setObservaciones(orden.observaciones ?? "");
 
     if (orden.resultadoValor) {
@@ -257,11 +171,30 @@ function LaboratorioContent() {
       if (leuMatch) setLeuValor(Number((leuMatch[1] || '').replace(/,/g, '')));
       if (plaqMatch) setPlaqValor(Number((plaqMatch[1] || '').replace(/,/g, '')));
     } else {
-      setGlucosaValor(92);
-      setHbValor(13.5);
-      setLeuValor(7200);
-      setPlaqValor(240000);
+      setGlucosaValor(NaN);
+      setHbValor(NaN);
+      setLeuValor(NaN);
+      setPlaqValor(NaN);
       setResultadoTexto("");
+      try {
+        const borrador = localStorage.getItem(claveBorrador(orden.ordenItemId));
+        if (borrador) {
+          const b = JSON.parse(borrador);
+          const num = (v: unknown) => (typeof v === "number" ? v : NaN);
+          setColTotal(num(b.colTotal));
+          setTrigliceridos(num(b.trigliceridos));
+          setColHdl(num(b.colHdl));
+          setColLdl(num(b.colLdl));
+          setGlucosaValor(num(b.glucosaValor));
+          setHbValor(num(b.hbValor));
+          setLeuValor(num(b.leuValor));
+          setPlaqValor(num(b.plaqValor));
+          setResultadoTexto(b.resultadoTexto ?? "");
+          setObservaciones(b.observaciones ?? "");
+        }
+      } catch {
+        // borrador ilegible: se ignora
+      }
     }
   };
 
@@ -298,6 +231,18 @@ function LaboratorioContent() {
   // Guardar y publicar resultado
   const handleGuardarResultado = async () => {
     if (!ordenActiva) return;
+    const nomExamen = (ordenActiva.examenNombre || "").toLowerCase();
+    const requeridos = nomExamen.includes("lipídico") || nomExamen.includes("lipidico")
+      ? [colTotal, trigliceridos, colHdl, colLdl]
+      : nomExamen.includes("glucosa")
+        ? [glucosaValor]
+        : nomExamen.includes("hemograma")
+          ? [hbValor, leuValor, plaqValor]
+          : [];
+    if (requeridos.some((n) => Number.isNaN(n)) || (requeridos.length === 0 && !resultadoTexto.trim())) {
+      avisar("error", "Faltan valores", "Complete todos los valores del examen antes de publicar el resultado.");
+      return;
+    }
     setGuardando(true);
     try {
       const nomEx = (ordenActiva.examenNombre || "").toLowerCase();
@@ -318,7 +263,7 @@ function LaboratorioContent() {
         unidad = "g/dL; /uL";
         rango = "Hb 12-16; Leu 4,500-11,000; Plaq 150,000-450,000";
       } else {
-        resultadoCadena = resultadoTexto.trim() || "Estudio analítico procesado y conforme.";
+        resultadoCadena = resultadoTexto.trim();
         unidad = "-";
         rango = "Patrón normal / Negativo";
       }
@@ -326,15 +271,11 @@ function LaboratorioContent() {
       const payload = {
         ordenItemId: ordenActiva.ordenItemId,
         pacienteId: ordenActiva.pacienteId,
-        colTotal: Number(colTotal),
-        trigliceridos: Number(trigliceridos),
-        colHdl: Number(colHdl),
-        colLdl: Number(colLdl),
+        ...(Number.isNaN(colTotal) ? {} : { colTotal, trigliceridos, colHdl, colLdl }),
         resultadoValor: resultadoCadena,
         unidad,
         rangoReferencia: rango,
         observaciones: observaciones,
-        archivoUrl: `https://archivos.sanrafael.example.pe/lab/${ordenActiva.examenNombre.replace(/\s+/g, '_')}_${ordenActiva.pacienteDni}.pdf`,
       };
 
       const res = await apiFetch("/laboratorio/resultados", {
@@ -344,32 +285,72 @@ function LaboratorioContent() {
       });
 
       if (res.ok) {
+        try {
+          localStorage.removeItem(claveBorrador(ordenActiva.ordenItemId));
+        } catch {
+          // sin almacenamiento local
+        }
         await cargarOrdenes();
         setToastVisible(true);
         setTimeout(() => setToastVisible(false), 6000);
       } else {
-        alert("Hubo un problema al registrar el resultado. Intente nuevamente.");
+        avisar("error", "No se publicó el resultado", await mensajeError(res));
       }
     } catch {
-      // Si la API falla offline, simular éxito para el usuario
-      setOrdenes((prev) =>
-        prev.map((o) =>
-          o.ordenItemId === ordenActiva.ordenItemId ? { ...o, estado: "validado" } : o
-        )
-      );
-      setToastVisible(true);
-      setTimeout(() => setToastVisible(false), 6000);
+      // Sin éxito simulado: si no hay servidor, el resultado NO se guardó.
+      avisar("error", "No se publicó el resultado", "No se pudo conectar con el servidor.");
     } finally {
       setGuardando(false);
     }
   };
 
+  // Borrador: se guarda de verdad en este navegador (localStorage), por orden.
+  const claveBorrador = (id: string) => `sigc-lab-borrador-${id}`;
   const handleBorrador = () => {
-    setDraftToast(true);
-    setTimeout(() => setDraftToast(false), 4000);
+    if (!ordenActiva) return;
+    try {
+      localStorage.setItem(
+        claveBorrador(ordenActiva.ordenItemId),
+        JSON.stringify({ colTotal, trigliceridos, colHdl, colLdl, glucosaValor, hbValor, leuValor, plaqValor, resultadoTexto, observaciones }),
+      );
+      setDraftToast(true);
+      setTimeout(() => setDraftToast(false), 4000);
+    } catch {
+      avisar("error", "No se guardó el borrador", "El navegador no permite guardar datos locales.");
+    }
   };
 
-  if (loading || !user) {
+  const handleRechazarMuestra = async () => {
+    if (!ordenActiva) return;
+    const motivo = await confirmar({
+      titulo: "Rechazar muestra",
+      mensaje: `${ordenActiva.examenNombre} de ${ordenActiva.pacienteNombre}.\nNo se publica ningún resultado: el examen queda pendiente de nueva toma y el rechazo se registra en la bitácora.`,
+      textoConfirmar: "Rechazar muestra",
+      peligro: true,
+      motivo: { etiqueta: "Motivo del rechazo", minimo: 5, maximo: 200, placeholder: "Ej. Muestra hemolizada" },
+    });
+    if (motivo === null) return;
+    setRechazando(true);
+    try {
+      const res = await apiFetch(`/laboratorio/ordenes/${ordenActiva.ordenItemId}/rechazo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ motivo }),
+      });
+      if (!res.ok) {
+        avisar("error", "No se rechazó la muestra", await mensajeError(res));
+        return;
+      }
+      avisar("exito", "Muestra rechazada", "El examen quedó pendiente de nueva toma.");
+      await cargarOrdenes();
+    } catch {
+      avisar("error", "No se rechazó la muestra", "No se pudo conectar con el servidor.");
+    } finally {
+      setRechazando(false);
+    }
+  };
+
+  if (!hydrated || loading || !user) {
     return (
     <div className="w-full min-h-[40vh] flex items-center justify-center text-on-surface-variant font-label-md">
       Cargando…
@@ -412,7 +393,7 @@ function LaboratorioContent() {
         {draftToast && (
           <div className="fixed top-20 right-8 z-50 flex items-center gap-space-sm bg-surface-container-high p-space-md rounded-xl shadow-xl border border-secondary text-on-surface">
             <span className="material-symbols-outlined text-secondary text-[20px]">save_as</span>
-            <span className="font-label-md text-label-md">Borrador guardado temporalmente en este equipo.</span>
+            <span className="font-label-md text-label-md">Borrador guardado en este navegador. No se publicó nada.</span>
           </div>
         )}
 
@@ -431,13 +412,6 @@ function LaboratorioContent() {
                   </h1>
                 </div>
                 <div className="flex items-center gap-space-sm">
-                  <div className="bg-surface-container-high px-space-md py-2 rounded-xl flex items-center gap-space-sm text-on-surface-variant font-label-md text-label-md border border-outline-variant/30">
-                    <span className="material-symbols-outlined text-[18px] text-tertiary">tune</span>
-                    <span>
-                      Analizador Cobas c311:{" "}
-                      <strong className="text-on-surface font-semibold">Calibrado (06:00)</strong>
-                    </span>
-                  </div>
                 </div>
               </div>
 
@@ -505,9 +479,14 @@ function LaboratorioContent() {
                     <span className="font-label-sm text-label-sm text-outline uppercase">
                       Cola de muestras recibidas
                     </span>
-                    <span className="font-caption text-caption text-secondary font-semibold">
-                      Actualizado hace 1 min
-                    </span>
+                    <button
+                      type="button"
+                      onClick={cargarOrdenes}
+                      className="font-caption text-caption text-secondary font-semibold flex items-center gap-1 hover:underline"
+                    >
+                      <span className="material-symbols-outlined text-[14px]">refresh</span>
+                      Actualizar
+                    </button>
                   </div>
 
                   {/* Lista de Tarjetas */}
@@ -518,7 +497,7 @@ function LaboratorioContent() {
                       </div>
                     ) : (
                       ordenesPagina.map((ord) => {
-                        const esSeleccionado = ord.ordenItemId === ordenActiva.ordenItemId;
+                        const esSeleccionado = ord.ordenItemId === ordenActiva?.ordenItemId;
                         const esValidado = ord.estado === "validado";
 
                         return (
@@ -550,7 +529,7 @@ function LaboratorioContent() {
                                   {ord.pacienteNombre}
                                 </h3>
                                 <span className="font-caption text-caption text-on-surface-variant">
-                                  DNI {ord.pacienteDni} · {ord.pacienteEdad} años
+                                  DNI {ord.pacienteDni} · {ord.pacienteEdad ?? "—"} años
                                 </span>
                               </div>
 
@@ -608,6 +587,12 @@ function LaboratorioContent() {
                                 {ord.tiempo}
                               </span>
                             </div>
+                            {ord.rechazo && (
+                              <p className="mt-2 flex items-center gap-1 font-caption text-caption text-error font-semibold">
+                                <span className="material-symbols-outlined text-[14px]">block</span>
+                                Muestra rechazada: {ord.rechazo.motivo} · requiere nueva toma
+                              </p>
+                            )}
                           </article>
                         );
                       })
@@ -670,19 +655,41 @@ function LaboratorioContent() {
                         </span>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => alert(`Registro de turno: ${ordenes.filter((o) => o.estado === "validado").length} análisis validados en la base de datos.`)}
-                      className="font-label-sm text-label-sm text-primary font-semibold hover:underline"
-                    >
-                      Ver registro
-                    </button>
                   </div>
                 </section>
 
                 {/* ── COLUMNA DERECHA: CARGA Y VALIDACIÓN ANALÍTICA ─────────── */}
                 <section className="col-span-12 xl:col-span-8 flex flex-col gap-space-md">
+                  {!ordenActiva ? (
+                    <div data-testid="lab-vacio" className="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm flex flex-col items-center justify-center text-center gap-space-sm py-16 text-on-surface-variant">
+                      <span className="material-symbols-outlined text-[48px] text-outline">biotech</span>
+                      {cargandoCola
+                        ? "Cargando cola de laboratorio…"
+                        : errorCola
+                          ? `No se pudo cargar la cola: ${errorCola}`
+                          : "No hay órdenes de laboratorio en la cola."}
+                      {errorCola && (
+                        <button type="button" onClick={cargarOrdenes} className="px-3 py-1 rounded-lg border border-outline-variant font-label-sm text-label-sm">
+                          Reintentar
+                        </button>
+                      )}
+                    </div>
+                  ) : (
                   <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm flex flex-col gap-space-md">
+                    {ordenActiva.rechazo && (
+                      <div
+                        role="status"
+                        data-testid="aviso-rechazo"
+                        className="rounded-lg border border-error/30 bg-error-container/40 px-space-md py-2 flex items-start gap-2 font-body-sm text-body-sm"
+                      >
+                        <span className="material-symbols-outlined text-[18px] text-error">block</span>
+                        <span>
+                          Muestra rechazada el {new Date(ordenActiva.rechazo.en).toLocaleString("es-PE", { timeZone: "America/Lima" })}
+                          {ordenActiva.rechazo.por ? ` por ${ordenActiva.rechazo.por}` : ""}: <strong>{ordenActiva.rechazo.motivo}</strong>.
+                          Se puede publicar el resultado cuando llegue la nueva muestra.
+                        </span>
+                      </div>
+                    )}
                     {/* Header de la orden seleccionada */}
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-sm pb-2 border-b border-outline-variant/30">
                       <div>
@@ -743,7 +750,7 @@ function LaboratorioContent() {
                             Bioquímico responsable
                           </span>
                           <span className="font-label-md text-label-md text-on-surface">
-                            {ordenActiva.bioquimico}
+                            {ordenActiva.bioquimico ?? "Pendiente de resultado"}
                           </span>
                         </div>
                       </div>
@@ -790,8 +797,8 @@ function LaboratorioContent() {
                                 className="w-32 h-11 px-3 bg-surface-container-lowest rounded-lg font-headline-sm text-headline-sm text-on-surface text-center shadow-inner focus:outline-none focus:ring-2 focus:ring-primary/50"
                                 id="colTotal"
                                 type="number"
-                                value={colTotal}
-                                onChange={(e) => setColTotal(Number(e.target.value))}
+                                value={Number.isNaN(colTotal) ? "" : colTotal}
+                                onChange={(e) => setColTotal(desdeInput(e.target.value))}
                               />
                               <span className="font-body-md text-body-md text-on-surface font-semibold">
                                 mg/dL
@@ -835,8 +842,8 @@ function LaboratorioContent() {
                                 className="w-32 h-11 px-3 bg-surface-container-lowest rounded-lg font-headline-sm text-headline-sm text-on-surface text-center shadow-inner focus:outline-none focus:ring-2 focus:ring-primary/50"
                                 id="trigliceridos"
                                 type="number"
-                                value={trigliceridos}
-                                onChange={(e) => setTrigliceridos(Number(e.target.value))}
+                                value={Number.isNaN(trigliceridos) ? "" : trigliceridos}
+                                onChange={(e) => setTrigliceridos(desdeInput(e.target.value))}
                               />
                               <span className="font-body-md text-body-md text-on-surface font-semibold">
                                 mg/dL
@@ -871,8 +878,8 @@ function LaboratorioContent() {
                                 className="w-32 h-11 px-3 bg-surface-container-lowest rounded-lg font-headline-sm text-headline-sm text-on-surface text-center shadow-inner focus:outline-none focus:ring-2 focus:ring-primary/50"
                                 id="colHdl"
                                 type="number"
-                                value={colHdl}
-                                onChange={(e) => setColHdl(Number(e.target.value))}
+                                value={Number.isNaN(colHdl) ? "" : colHdl}
+                                onChange={(e) => setColHdl(desdeInput(e.target.value))}
                               />
                               <span className="font-body-md text-body-md text-on-surface font-semibold">
                                 mg/dL
@@ -908,8 +915,8 @@ function LaboratorioContent() {
                                 className="w-32 h-11 px-3 bg-surface-container-lowest rounded-lg font-headline-sm text-headline-sm text-on-surface text-center shadow-inner focus:outline-none focus:ring-2 focus:ring-primary/50"
                                 id="colLdl"
                                 type="number"
-                                value={colLdl}
-                                onChange={(e) => setColLdl(Number(e.target.value))}
+                                value={Number.isNaN(colLdl) ? "" : colLdl}
+                                onChange={(e) => setColLdl(desdeInput(e.target.value))}
                               />
                               <span className="font-body-md text-body-md text-on-surface font-semibold">
                                 mg/dL
@@ -950,8 +957,8 @@ function LaboratorioContent() {
                                 className="w-32 h-11 px-3 bg-surface-container-lowest rounded-lg font-headline-sm text-headline-sm text-on-surface text-center shadow-inner focus:outline-none focus:ring-2 focus:ring-primary/50"
                                 id="glucosaValor"
                                 type="number"
-                                value={glucosaValor}
-                                onChange={(e) => setGlucosaValor(Number(e.target.value))}
+                                value={Number.isNaN(glucosaValor) ? "" : glucosaValor}
+                                onChange={(e) => setGlucosaValor(desdeInput(e.target.value))}
                               />
                               <span className="font-body-md text-body-md text-on-surface font-semibold">
                                 mg/dL
@@ -974,7 +981,7 @@ function LaboratorioContent() {
                                 Hemoglobina (Hb)
                               </label>
                               <span className="px-2 py-0.5 rounded-full bg-tertiary-container text-on-tertiary font-label-sm text-label-sm font-semibold">
-                                {hbValor < 12 ? "Anemia" : "Normal"}
+                                {Number.isNaN(hbValor) ? "Sin dato" : hbValor < 12 ? "Anemia" : "Normal"}
                               </span>
                             </div>
                             <div className="flex items-center gap-space-sm my-3">
@@ -983,8 +990,8 @@ function LaboratorioContent() {
                                 id="hbValor"
                                 type="number"
                                 step="0.1"
-                                value={hbValor}
-                                onChange={(e) => setHbValor(Number(e.target.value))}
+                                value={Number.isNaN(hbValor) ? "" : hbValor}
+                                onChange={(e) => setHbValor(desdeInput(e.target.value))}
                               />
                               <span className="font-body-md text-body-md text-on-surface font-semibold">g/dL</span>
                             </div>
@@ -997,7 +1004,7 @@ function LaboratorioContent() {
                                 Leucocitos Totales
                               </label>
                               <span className="px-2 py-0.5 rounded-full bg-tertiary-container text-on-tertiary font-label-sm text-label-sm font-semibold">
-                                {leuValor > 11000 ? "Leucocitosis" : "Normal"}
+                                {Number.isNaN(leuValor) ? "Sin dato" : leuValor > 11000 ? "Leucocitosis" : "Normal"}
                               </span>
                             </div>
                             <div className="flex items-center gap-space-sm my-3">
@@ -1005,8 +1012,8 @@ function LaboratorioContent() {
                                 className="w-28 h-11 px-3 bg-surface-container-lowest rounded-lg font-headline-sm text-headline-sm text-on-surface text-center shadow-inner focus:outline-none focus:ring-2 focus:ring-primary/50"
                                 id="leuValor"
                                 type="number"
-                                value={leuValor}
-                                onChange={(e) => setLeuValor(Number(e.target.value))}
+                                value={Number.isNaN(leuValor) ? "" : leuValor}
+                                onChange={(e) => setLeuValor(desdeInput(e.target.value))}
                               />
                               <span className="font-body-md text-body-md text-on-surface font-semibold">/µL</span>
                             </div>
@@ -1027,8 +1034,8 @@ function LaboratorioContent() {
                                 className="w-28 h-11 px-3 bg-surface-container-lowest rounded-lg font-headline-sm text-headline-sm text-on-surface text-center shadow-inner focus:outline-none focus:ring-2 focus:ring-primary/50"
                                 id="plaqValor"
                                 type="number"
-                                value={plaqValor}
-                                onChange={(e) => setPlaqValor(Number(e.target.value))}
+                                value={Number.isNaN(plaqValor) ? "" : plaqValor}
+                                onChange={(e) => setPlaqValor(desdeInput(e.target.value))}
                               />
                               <span className="font-body-md text-body-md text-on-surface font-semibold">/µL</span>
                             </div>
@@ -1078,7 +1085,7 @@ function LaboratorioContent() {
                               </span>
                             </div>
                             <span className="font-caption text-caption text-on-surface-variant">
-                              Generado y certificado digitalmente · Analizador Clínico Cobas c311
+                              Vista previa del informe con los valores ingresados
                             </span>
                           </div>
                         </div>
@@ -1090,14 +1097,6 @@ function LaboratorioContent() {
                           >
                             <span className="material-symbols-outlined text-[18px]">visibility</span>
                             Previsualizar
-                          </button>
-                          <button
-                            onClick={() => alert("Función para reemplazar archivo habilitada en modo supervisor.")}
-                            className="min-h-[44px] px-3 rounded-lg bg-surface-container hover:bg-error-container text-error font-label-md text-label-md flex items-center transition-colors"
-                            title="Reemplazar archivo"
-                            type="button"
-                          >
-                            <span className="material-symbols-outlined text-[18px]">delete</span>
                           </button>
                         </div>
                       </div>
@@ -1246,16 +1245,15 @@ function LaboratorioContent() {
                       </button>
                       <div className="flex items-center gap-space-sm w-full sm:w-auto">
                         <button
-                          onClick={() => {
-                            if (confirm("¿Está seguro de rechazar la muestra por hemólisis o lipemia?")) {
-                              alert("Muestra rechazada. Se notificó a toma de muestras para remuestreo.");
-                            }
-                          }}
-                          className="w-full sm:w-auto min-h-[44px] px-5 rounded-lg bg-error-container hover:bg-error/20 text-error font-label-lg text-label-lg flex items-center justify-center gap-space-xs transition-colors"
+                          data-testid="rechazar-muestra"
+                          disabled={rechazando || ordenActiva.estado === "validado"}
+                          title={ordenActiva.estado === "validado" ? "El examen ya tiene resultado publicado" : undefined}
+                          onClick={handleRechazarMuestra}
+                          className="w-full sm:w-auto min-h-[44px] px-5 rounded-lg bg-error-container hover:bg-error/20 text-error font-label-lg text-label-lg flex items-center justify-center gap-space-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                           type="button"
                         >
                           <span className="material-symbols-outlined text-[20px]">block</span>
-                          <span>Rechazar Muestra</span>
+                          <span>{rechazando ? "Rechazando…" : "Rechazar muestra"}</span>
                         </button>
                         <button
                           disabled={guardando}
@@ -1273,6 +1271,7 @@ function LaboratorioContent() {
                       </div>
                     </div>
                   </div>
+                  )}
                 </section>
               </div>
             </div>
@@ -1280,7 +1279,7 @@ function LaboratorioContent() {
         </main>
 
       {/* Modal de Previsualización PDF */}
-      {previewPdf && (
+      {previewPdf && ordenActiva && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="bg-surface-container-lowest rounded-2xl max-w-2xl w-full p-6 shadow-2xl flex flex-col gap-4">
             <div className="flex items-center justify-between border-b pb-3">
@@ -1308,29 +1307,31 @@ function LaboratorioContent() {
               <div>Paciente: <strong>{ordenActiva.pacienteNombre}</strong> (DNI: {ordenActiva.pacienteDni})</div>
               <div>Orden: <strong>{ordenActiva.codigoOrden}</strong> · HC: {ordenActiva.hc}</div>
               <div>Médico: {ordenActiva.medicoNombre}</div>
-              <div>Fecha: {ordenActiva.fechaToma} · Analizador Cobas c311</div>
+              <div>Fecha: {ordenActiva.fechaToma}</div>
               <div className="border-t border-dashed my-2"></div>
               <div className="font-bold">PARÁMETROS ANALIZADOS:</div>
               <div className="flex justify-between">
                 <span>- Colesterol Total:</span>
-                <span><strong>{colTotal} mg/dL</strong> (Ref: &lt; 200)</span>
+                <span><strong>{mostrar(colTotal)} mg/dL</strong> (Ref: &lt; 200)</span>
               </div>
               <div className="flex justify-between">
                 <span>- Triglicéridos:</span>
-                <span><strong>{trigliceridos} mg/dL</strong> (Ref: &lt; 150)</span>
+                <span><strong>{mostrar(trigliceridos)} mg/dL</strong> (Ref: &lt; 150)</span>
               </div>
               <div className="flex justify-between">
                 <span>- Colesterol HDL:</span>
-                <span><strong>{colHdl} mg/dL</strong> (Ref: &gt; 50)</span>
+                <span><strong>{mostrar(colHdl)} mg/dL</strong> (Ref: &gt; 50)</span>
               </div>
               <div className="flex justify-between">
                 <span>- Colesterol LDL:</span>
-                <span><strong>{colLdl} mg/dL</strong> (Ref: &lt; 100)</span>
+                <span><strong>{mostrar(colLdl)} mg/dL</strong> (Ref: &lt; 100)</span>
               </div>
               <div className="border-t border-dashed my-2"></div>
               <div>Obs: {observaciones}</div>
               <div className="text-right text-tertiary font-bold mt-2">
-                Firma Digital Valicert CQFP 1482 · Aprobado
+                {ordenActiva.estado === "validado" && ordenActiva.bioquimico
+                  ? `Registrado por ${ordenActiva.bioquimico}`
+                  : "Vista previa · resultado aún no publicado"}
               </div>
             </div>
             <div className="flex justify-end gap-2">

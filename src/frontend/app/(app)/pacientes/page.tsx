@@ -3,6 +3,9 @@
 import React, { useEffect, useState, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../context/auth-context";
+import { apiFetch, mensajeError } from "../../lib/api";
+import { useHydrated } from "../../lib/use-hydrated";
+import { LARGO_MAXIMO, validarDatosPaciente } from "../../lib/validacion-paciente";
 import EditarPacienteModal from "./_components/editar-paciente-modal";
 
 // ── Tipos ────────────────────────────────────────────────────────────────────
@@ -12,7 +15,7 @@ interface PacienteDirectorio {
   apellidos: string;
   nombreCompleto: string;
   iniciales: string;
-  edad: number;
+  edad: number | null;
   sexo: "Femenino" | "Masculino";
   tipoDocumento: string;
   numeroDocumento: string;
@@ -33,182 +36,25 @@ interface PacienteDirectorio {
   medicoTratante: string;
 }
 
-const PACIENTES_BASE: PacienteDirectorio[] = [
-  {
-    id: "20000000-0000-7000-8000-000000000001",
-    nombres: "Mariana",
-    apellidos: "Torres Quispe",
-    nombreCompleto: "Mariana Torres Quispe",
-    iniciales: "MT",
-    edad: 38,
-    sexo: "Femenino",
-    tipoDocumento: "DNI",
-    numeroDocumento: "70000001",
-    numeroHc: "HC-884920",
-    seguro: "EPS Andina Salud",
-    seguroClase: "bg-red-50 text-red-700 border-red-200",
-    ultimaAtencion: {
-      especialidad: "Cardiología",
-      medico: "Dr. Andrés Huamán Torres",
-    },
-    estado: "Cita Agendada",
-    estadoClase: "bg-blue-100 text-blue-800",
-    telefono: "900000001",
-    email: "mariana.torres@example.pe",
-    direccion: "Av. Ficticia 101, San Borja",
-    alergias: "Alergia a penicilina",
-    diagnosticoReciente: "I10 - Hipertensión esencial (primaria)",
-    medicoTratante: "Dr. Andrés Huamán Torres",
-  },
-  {
-    id: "20000000-0000-7000-8000-000000000002",
-    nombres: "Luis Alberto",
-    apellidos: "Gutiérrez Ñahui",
-    nombreCompleto: "Luis Alberto Gutiérrez Ñahui",
-    iniciales: "LG",
-    edad: 51,
-    sexo: "Masculino",
-    tipoDocumento: "DNI",
-    numeroDocumento: "70000002",
-    numeroHc: "HC-700002",
-    seguro: "Particular",
-    seguroClase: "bg-slate-100 text-slate-700 border-slate-200",
-    ultimaAtencion: {
-      especialidad: "Cardiología",
-      medico: "Dr. Andrés Huamán Torres",
-    },
-    estado: "Cita Agendada",
-    estadoClase: "bg-blue-100 text-blue-800",
-    telefono: "900000002",
-    email: "luis.gutierrez@example.pe",
-    direccion: "Jr. Imaginario 202, Surquillo",
-    alergias: "Ninguna registrada",
-    diagnosticoReciente: "E78.5 - Dislipidemia, no especificada",
-    medicoTratante: "Dr. Andrés Huamán Torres",
-  },
-  {
-    id: "20000000-0000-7000-8000-000000000003",
-    nombres: "Carmen Rosa",
-    apellidos: "Díaz Alva",
-    nombreCompleto: "Carmen Rosa Díaz Alva",
-    iniciales: "CD",
-    edad: 34,
-    sexo: "Femenino",
-    tipoDocumento: "DNI",
-    numeroDocumento: "70000003",
-    numeroHc: "HC-700003",
-    seguro: "EPS Vida Plena",
-    seguroClase: "bg-blue-50 text-blue-700 border-blue-200",
-    ultimaAtencion: {
-      especialidad: "Medicina General",
-      medico: "Dra. Lucía Paredes Vega",
-    },
-    estado: "Atendido",
-    estadoClase: "bg-slate-100 text-slate-700",
-    telefono: "900000003",
-    email: "carmen.diaz@example.pe",
-    direccion: "Calle Demo 303, San Borja",
-    alergias: "Ninguna registrada",
-    diagnosticoReciente: "K21.9 - Reflujo gastroesofágico",
-    medicoTratante: "Dra. Lucía Paredes Vega",
-  },
-  {
-    id: "20000000-0000-7000-8000-000000000004",
-    nombres: "José Miguel",
-    apellidos: "Palomino Cruz",
-    nombreCompleto: "José Miguel Palomino Cruz",
-    iniciales: "JP",
-    edad: 57,
-    sexo: "Masculino",
-    tipoDocumento: "DNI",
-    numeroDocumento: "70000004",
-    numeroHc: "HC-700004",
-    seguro: "SOAT Central Seguros",
-    seguroClase: "bg-purple-50 text-purple-700 border-purple-200",
-    ultimaAtencion: {
-      especialidad: "Medicina General",
-      medico: "Dra. Lucía Paredes Vega",
-    },
-    estado: "Activo",
-    estadoClase: "bg-emerald-100 text-emerald-800",
-    telefono: "900000004",
-    email: "jose.palomino@example.pe",
-    direccion: "Av. Prueba 404, La Victoria",
-    alergias: "Ninguna registrada",
-    diagnosticoReciente: "E11.9 - Diabetes mellitus tipo 2",
-    medicoTratante: "Dra. Lucía Paredes Vega",
-  },
-  {
-    id: "20000000-0000-7000-8000-000000000005",
-    nombres: "Ana Lucía",
-    apellidos: "Salas Bedoya",
-    nombreCompleto: "Ana Lucía Salas Bedoya",
-    iniciales: "AS",
-    edad: 31,
-    sexo: "Femenino",
-    tipoDocumento: "DNI",
-    numeroDocumento: "70000005",
-    numeroHc: "HC-700005",
-    seguro: "Seguros Costa Azul",
-    seguroClase: "bg-sky-50 text-sky-700 border-sky-200",
-    ultimaAtencion: {
-      especialidad: "Medicina General",
-      medico: "Dra. Lucía Paredes Vega",
-    },
-    estado: "Cita Agendada",
-    estadoClase: "bg-blue-100 text-blue-800",
-    telefono: "900000005",
-    email: "ana.salas@example.pe",
-    direccion: "Psje. Test 505, Miraflores",
-    alergias: "Alergia a mariscos",
-    diagnosticoReciente: "R51 - Cefalea",
-    medicoTratante: "Dra. Lucía Paredes Vega",
-  },
-  {
-    id: "20000000-0000-7000-8000-000000000006",
-    nombres: "Pedro Pablo",
-    apellidos: "Cáceres Núñez",
-    nombreCompleto: "Pedro Pablo Cáceres Núñez",
-    iniciales: "PC",
-    edad: 45,
-    sexo: "Masculino",
-    tipoDocumento: "DNI",
-    numeroDocumento: "70000006",
-    numeroHc: "HC-700006",
-    seguro: "Particular",
-    seguroClase: "bg-slate-100 text-slate-700 border-slate-200",
-    ultimaAtencion: {
-      especialidad: "Medicina General",
-      medico: "Dra. Lucía Paredes Vega",
-    },
-    estado: "Cita Agendada",
-    estadoClase: "bg-blue-100 text-blue-800",
-    telefono: "900000006",
-    email: "pedro.caceres@example.pe",
-    direccion: "Av. Modelo 606, San Isidro",
-    alergias: "Ninguna registrada",
-    diagnosticoReciente: "Z00.1 - Control de salud de rutina",
-    medicoTratante: "Dra. Lucía Paredes Vega",
-  },
-];
 
-const API = process.env.NEXT_PUBLIC_API_URL || "";
-
-async function apiFetch(path: string, opts?: RequestInit) {
-  const requestOptions = { credentials: "include" as const, ...opts };
-  try {
-    return await fetch(`${API}${path}`, requestOptions);
-  } catch {
-    return fetch(path, requestOptions);
-  }
+interface ResumenPacientes {
+  totalPacientes: number;
+  nuevosMes: number;
+  citasHoy: number;
+  atendidosMes: number;
 }
 
 function PacientesContent() {
   const { user, loading } = useAuth();
   const router = useRouter();
 
-  const [pacientes, setPacientes] = useState<PacienteDirectorio[]>(PACIENTES_BASE);
-  const [selectedId, setSelectedId] = useState<string>("20000000-0000-7000-8000-000000000001");
+  const hydrated = useHydrated();
+  const [pacientes, setPacientes] = useState<PacienteDirectorio[]>([]);
+  const [cargandoLista, setCargandoLista] = useState(true);
+  const [errorLista, setErrorLista] = useState<string | null>(null);
+  const [resumen, setResumen] = useState<ResumenPacientes | null>(null);
+  const [errorAlta, setErrorAlta] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState<string>("");
   const [filtroRapido, setFiltroRapido] = useState<string>("todos");
   const [filtroSeguro, setFiltroSeguro] = useState<string>("todos");
@@ -221,12 +67,11 @@ function PacientesContent() {
   const [nuevoNombres, setNuevoNombres] = useState<string>("");
   const [nuevoPaterno, setNuevoPaterno] = useState<string>("");
   const [nuevoMaterno, setNuevoMaterno] = useState<string>("");
-  const [nuevoNacimiento, setNuevoNacimiento] = useState<string>("1995-05-12");
+  const [nuevoNacimiento, setNuevoNacimiento] = useState<string>("");
   const [nuevoSexo, setNuevoSexo] = useState<"M" | "F">("F");
   const [nuevoTelefono, setNuevoTelefono] = useState<string>("");
   const [nuevoEmail, setNuevoEmail] = useState<string>("");
   const [nuevoDireccion, setNuevoDireccion] = useState<string>("");
-  const [nuevoSeguro, setNuevoSeguro] = useState<string>("Rímac Seguros");
   const [nuevoAlergias, setNuevoAlergias] = useState<string>("");
   const [guardando, setGuardando] = useState<boolean>(false);
 
@@ -245,18 +90,21 @@ function PacientesContent() {
     if (!loading && !user) router.replace("/");
   }, [loading, user, router]);
 
-  // Cargar lista desde backend
+  // Cargar lista y KPIs desde el backend (sin datos de respaldo inventados)
   const cargarPacientes = useCallback(async () => {
+    setCargandoLista(true);
     try {
-      const res = await apiFetch("/pacientes-api");
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
-          setPacientes(data);
-        }
-      }
-    } catch {
-      // Usar base offline
+      const [res, resRes] = await Promise.all([apiFetch("/pacientes-api"), apiFetch("/pacientes-api/resumen")]);
+      if (!res.ok) throw new Error(await mensajeError(res));
+      const data = await res.json();
+      setPacientes(Array.isArray(data) ? data : []);
+      setErrorLista(null);
+      setResumen(resRes.ok ? await resRes.json() : null);
+    } catch (e) {
+      setPacientes([]);
+      setErrorLista(e instanceof Error ? e.message : "No se pudo cargar el directorio.");
+    } finally {
+      setCargandoLista(false);
     }
   }, []);
 
@@ -266,8 +114,13 @@ function PacientesContent() {
 
   // Paciente seleccionado para la ficha lateral
   const pacienteSeleccionado = useMemo(() => {
-    return pacientes.find((p) => p.id === selectedId) || pacientes[0] || PACIENTES_BASE[0];
+    return pacientes.find((p) => p.id === selectedId) ?? pacientes[0] ?? null;
   }, [pacientes, selectedId]);
+
+  const segurosDisponibles = useMemo(
+    () => Array.from(new Set(pacientes.map((p) => p.seguro))).sort(),
+    [pacientes],
+  );
 
   // Filtrado de pacientes
   const pacientesFiltrados = useMemo(() => {
@@ -287,7 +140,7 @@ function PacientesContent() {
       if (filtroRapido === "agendados" && !p.estado.toLowerCase().includes("cita") && !p.estado.toLowerCase().includes("agendada")) return false;
 
       // Filtro por seguro
-      if (filtroSeguro !== "todos" && !p.seguro.toLowerCase().includes(filtroSeguro.toLowerCase())) {
+      if (filtroSeguro !== "todos" && p.seguro !== filtroSeguro) {
         return false;
       }
 
@@ -307,93 +160,82 @@ function PacientesContent() {
     return pacientesFiltrados.slice(inicio, inicio + PAGE_SIZE);
   }, [pacientesFiltrados, paginaActual]);
 
-  // Guardar nuevo paciente
+  // Guardar nuevo paciente: solo se muestra éxito si el servidor lo registró
   const handleGuardarNuevoPaciente = async () => {
-    if (!nuevoDni.trim() || !nuevoNombres.trim() || !nuevoPaterno.trim()) {
-      alert("Por favor complete los campos obligatorios: DNI, Nombres y Apellido Paterno.");
+    setErrorAlta(null);
+    if (!nuevoDni.trim() || !nuevoNombres.trim() || !nuevoPaterno.trim() || !nuevoMaterno.trim() || !nuevoNacimiento) {
+      setErrorAlta("Complete los campos obligatorios: DNI, nombres, apellidos y fecha de nacimiento.");
+      return;
+    }
+    const errorDatos = validarDatosPaciente({
+      tipoDocumento: "DNI",
+      numeroDocumento: nuevoDni,
+      nombres: nuevoNombres,
+      apellidoPaterno: nuevoPaterno,
+      apellidoMaterno: nuevoMaterno,
+      fechaNacimiento: nuevoNacimiento,
+      sexo: nuevoSexo,
+      telefono: nuevoTelefono,
+      email: nuevoEmail,
+      direccion: nuevoDireccion,
+      alergias: nuevoAlergias,
+    });
+    if (errorDatos) {
+      setErrorAlta(errorDatos);
+      return;
+    }
+    if (!nuevoEmail.trim() && !nuevoTelefono.trim()) {
+      setErrorAlta("Indique un correo o un teléfono: se usa para los recordatorios de cita.");
       return;
     }
     setGuardando(true);
-
-    const payload = {
-      tipoDocumento: "DNI" as const,
-      numeroDocumento: nuevoDni.trim(),
-      nombres: nuevoNombres.trim(),
-      apellidoPaterno: nuevoPaterno.trim(),
-      apellidoMaterno: nuevoMaterno.trim(),
-      fechaNacimiento: nuevoNacimiento,
-      sexo: nuevoSexo,
-      telefono: nuevoTelefono.trim() || "+51 900 000 000",
-      email: nuevoEmail.trim() || `${nuevoNombres.toLowerCase().replace(/\s+/g, "")}@ejemplo.pe`,
-      direccion: nuevoDireccion.trim() || "Sede San Borja",
-      seguro: nuevoSeguro,
-      alergias: nuevoAlergias.trim() || "Ninguna registrada",
-    };
-
-    const birthYear = new Date(nuevoNacimiento).getFullYear();
-    const edad = new Date().getFullYear() - birthYear;
-    const nuevoItem: PacienteDirectorio = {
-      id: `pac-${Date.now()}`,
-      nombres: payload.nombres,
-      apellidos: `${payload.apellidoPaterno} ${payload.apellidoMaterno}`.trim(),
-      nombreCompleto: `${payload.nombres} ${payload.apellidoPaterno} ${payload.apellidoMaterno}`.trim(),
-      iniciales: `${payload.nombres.charAt(0)}${payload.apellidoPaterno.charAt(0)}`.toUpperCase(),
-      edad,
-      sexo: payload.sexo === "M" ? "Masculino" : "Femenino",
-      tipoDocumento: "DNI",
-      numeroDocumento: payload.numeroDocumento,
-      numeroHc: `2026-${payload.numeroDocumento.substring(payload.numeroDocumento.length - 5)}`,
-      seguro: payload.seguro,
-      seguroClase: "bg-red-50 text-red-700 border-red-200",
-      ultimaAtencion: {
-        especialidad: "Medicina General",
-        medico: "Admisión General",
-      },
-      estado: "Cita Agendada",
-      estadoClase: "bg-blue-100 text-blue-800",
-      telefono: payload.telefono,
-      email: payload.email,
-      direccion: payload.direccion,
-      alergias: payload.alergias,
-      diagnosticoReciente: "Admisión e ingreso a clínica",
-      medicoTratante: "Consultorios externos",
-    };
-
     try {
       const res = await apiFetch("/pacientes-api", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          tipoDocumento: "DNI",
+          numeroDocumento: nuevoDni.trim(),
+          nombres: nuevoNombres.trim(),
+          apellidoPaterno: nuevoPaterno.trim(),
+          apellidoMaterno: nuevoMaterno.trim(),
+          fechaNacimiento: nuevoNacimiento,
+          sexo: nuevoSexo,
+          telefono: nuevoTelefono.trim() || undefined,
+          email: nuevoEmail.trim() || undefined,
+          direccion: nuevoDireccion.trim() || undefined,
+          alergias: nuevoAlergias.trim() || undefined,
+        }),
       });
-      if (res.ok) {
-        await cargarPacientes();
+      if (!res.ok) {
+        setErrorAlta(await mensajeError(res));
+        return;
       }
+      const creado: { id: string } = await res.json();
+      await cargarPacientes();
+      setSelectedId(creado.id);
+      setModalNuevoOpen(false);
+      setNuevoDni("");
+      setNuevoNombres("");
+      setNuevoPaterno("");
+      setNuevoMaterno("");
+      setNuevoNacimiento("");
+      setNuevoTelefono("");
+      setNuevoEmail("");
+      setNuevoDireccion("");
+      setNuevoAlergias("");
+      mostrarNotificacion(
+        "Paciente registrado",
+        `${nuevoNombres.trim()} ${nuevoPaterno.trim()} quedó registrado en el directorio.`,
+      );
     } catch {
-      // fallback
+      setErrorAlta("No se pudo conectar con el servidor. El paciente no fue registrado.");
+    } finally {
+      setGuardando(false);
     }
-
-    setPacientes((prev) => [nuevoItem, ...prev]);
-    setSelectedId(nuevoItem.id);
-    setGuardando(false);
-    setModalNuevoOpen(false);
-
-    // Reset campos
-    setNuevoDni("");
-    setNuevoNombres("");
-    setNuevoPaterno("");
-    setNuevoMaterno("");
-    setNuevoTelefono("");
-    setNuevoEmail("");
-    setNuevoDireccion("");
-    setNuevoAlergias("");
-
-    mostrarNotificacion(
-      "Paciente Registrado con Éxito",
-      `Se generó la Historia Clínica #${nuevoItem.numeroHc} para ${nuevoItem.nombreCompleto}.`
-    );
   };
 
-  if (loading || !user) {
+  if (!hydrated || loading || !user) {
     return (
     <div className="w-full min-h-[40vh] flex items-center justify-center text-on-surface-variant font-label-md">
       Cargando…
@@ -446,40 +288,46 @@ function PacientesContent() {
               </div>
             </div>
 
-            {/* Metrics Overview Panel (KPIs) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* KPIs calculados en la BD (GET /pacientes/resumen) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
               <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex items-center justify-between">
                 <div>
-                  <p className="text-xs font-medium text-slate-500">Total Pacientes Registrados</p>
-                  <h3 className="text-2xl font-bold text-slate-800 mt-0.5">{pacientes.length}</h3>
-                  <p className="text-[11px] text-emerald-600 font-semibold mt-1">Registrados en base de datos</p>
+                  <p className="text-xs font-medium text-slate-500">Pacientes registrados</p>
+                  <h3 className="text-2xl font-bold text-slate-800 mt-0.5" data-testid="kpi-totalPacientes">{resumen ? resumen.totalPacientes : "—"}</h3>
+                  <p className="text-[11px] text-slate-500 mt-1">En toda la base de datos</p>
                 </div>
                 <div className="w-12 h-12 bg-blue-50 text-[#1a446c] rounded-lg flex items-center justify-center">
-                  <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth="2"
-                    />
-                  </svg>
+                  <span className="material-symbols-outlined text-[24px]">group</span>
                 </div>
               </div>
               <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex items-center justify-between">
                 <div>
-                  <p className="text-xs font-medium text-slate-500">Historias Clínicas Activas</p>
-                  <h3 className="text-2xl font-bold text-slate-800 mt-0.5">{pacientes.length}</h3>
-                  <p className="text-[11px] text-blue-600 font-semibold mt-1">Sede San Borja (100% digitalizadas)</p>
+                  <p className="text-xs font-medium text-slate-500">Nuevos este mes</p>
+                  <h3 className="text-2xl font-bold text-slate-800 mt-0.5" data-testid="kpi-nuevosMes">{resumen ? resumen.nuevosMes : "—"}</h3>
+                  <p className="text-[11px] text-slate-500 mt-1">Altas desde el día 1</p>
                 </div>
-                <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-lg flex items-center justify-center">
-                  <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth="2"
-                    />
-                  </svg>
+                <div className="w-12 h-12 bg-blue-50 text-[#1a446c] rounded-lg flex items-center justify-center">
+                  <span className="material-symbols-outlined text-[24px]">person_add</span>
+                </div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-medium text-slate-500">Citas pendientes hoy</p>
+                  <h3 className="text-2xl font-bold text-slate-800 mt-0.5" data-testid="kpi-citasHoy">{resumen ? resumen.citasHoy : "—"}</h3>
+                  <p className="text-[11px] text-slate-500 mt-1">Programadas o confirmadas</p>
+                </div>
+                <div className="w-12 h-12 bg-blue-50 text-[#1a446c] rounded-lg flex items-center justify-center">
+                  <span className="material-symbols-outlined text-[24px]">event</span>
+                </div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-medium text-slate-500">Atendidos este mes</p>
+                  <h3 className="text-2xl font-bold text-slate-800 mt-0.5" data-testid="kpi-atendidosMes">{resumen ? resumen.atendidosMes : "—"}</h3>
+                  <p className="text-[11px] text-slate-500 mt-1">Pacientes distintos con atención</p>
+                </div>
+                <div className="w-12 h-12 bg-blue-50 text-[#1a446c] rounded-lg flex items-center justify-center">
+                  <span className="material-symbols-outlined text-[24px]">clinical_notes</span>
                 </div>
               </div>
             </div>
@@ -551,27 +399,33 @@ function PacientesContent() {
                   </button>
                 </div>
 
-                {/* Dropdowns */}
+                {/* Filtro por seguro: opciones tomadas de los datos reales */}
                 <div className="flex items-center gap-2">
                   <select
+                    aria-label="Filtrar por seguro"
                     value={filtroSeguro}
                     onChange={(e) => setFiltroSeguro(e.target.value)}
                     className="text-xs border-slate-300 rounded-lg py-1.5 px-3 bg-white text-slate-600 focus:ring-blue-500"
                   >
-                    <option value="todos">Todos los Seguros</option>
-                    <option value="rímac">Rímac Seguros</option>
-                    <option value="pacífico">Pacífico Salud</option>
-                    <option value="sanitas">EPS Sanitas</option>
-                    <option value="particular">Particular</option>
-                  </select>
-                  <select className="text-xs border-slate-300 rounded-lg py-1.5 px-3 bg-white text-slate-600 focus:ring-blue-500">
-                    <option>Sede San Borja</option>
-                    <option>Sede Surco</option>
-                    <option>Sede Miraflores</option>
+                    <option value="todos">Todos los seguros</option>
+                    {segurosDisponibles.map((seg) => (
+                      <option key={seg} value={seg}>
+                        {seg}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
             </div>
+
+            {errorLista && (
+              <div role="alert" data-testid="pacientes-error" className="rounded-xl border border-red-200 bg-red-50 text-red-800 px-4 py-3 text-sm flex items-center justify-between gap-3">
+                <span>No se pudo cargar el directorio: {errorLista}</span>
+                <button type="button" onClick={cargarPacientes} className="px-3 py-1 rounded-lg border border-red-300 text-xs font-semibold hover:bg-red-100">
+                  Reintentar
+                </button>
+              </div>
+            )}
 
             {/* Main Workspace: Split Grid */}
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
@@ -613,8 +467,19 @@ function PacientesContent() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
+                      {pacientesPagina.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="py-8 px-4 text-center text-slate-500" data-testid="pacientes-vacio">
+                            {cargandoLista
+                              ? "Cargando pacientes…"
+                              : errorLista
+                                ? "Sin datos: el directorio no respondió."
+                                : "No hay pacientes que coincidan con la búsqueda."}
+                          </td>
+                        </tr>
+                      )}
                       {pacientesPagina.map((p) => {
-                        const esSeleccionado = p.id === pacienteSeleccionado.id;
+                        const esSeleccionado = p.id === pacienteSeleccionado?.id;
                         return (
                           <tr
                             key={p.id}
@@ -639,7 +504,7 @@ function PacientesContent() {
                                 <div>
                                   <p className="font-bold text-slate-800">{p.nombreCompleto}</p>
                                   <p className="text-[11px] text-slate-400">
-                                    {p.edad} años · {p.sexo}
+                                    {p.edad ?? "—"} años · {p.sexo}
                                   </p>
                                 </div>
                               </div>
@@ -737,6 +602,12 @@ function PacientesContent() {
               </div>
 
               {/* Right Column (Span 1): Selected Patient Quick Dossier */}
+              {!pacienteSeleccionado ? (
+                <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm flex flex-col items-center justify-center text-center text-slate-500 text-sm gap-2">
+                  <span className="material-symbols-outlined text-[36px] text-slate-300">person_search</span>
+                  Seleccione un paciente para ver su ficha.
+                </div>
+              ) : (
               <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm flex flex-col justify-between">
                 <div className="space-y-6">
                   {/* Card Header */}
@@ -772,7 +643,7 @@ function PacientesContent() {
                         DNI: <strong className="text-slate-800">{pacienteSeleccionado.numeroDocumento}</strong>
                       </p>
                       <p className="text-[11px] text-slate-400">
-                        HC: {pacienteSeleccionado.numeroHc} · Sede San Borja
+                        HC: {pacienteSeleccionado.numeroHc}
                       </p>
                     </div>
                   </div>
@@ -840,6 +711,7 @@ function PacientesContent() {
                   </button>
                 </div>
               </div>
+              )}
             </div>
           </main>
 
@@ -856,6 +728,7 @@ function PacientesContent() {
               </div>
               <button
                 onClick={() => setModalNuevoOpen(false)}
+                aria-label="Cerrar"
                 className="text-slate-400 hover:text-slate-600 text-lg font-bold"
               >
                 ✕
@@ -868,6 +741,7 @@ function PacientesContent() {
                 <input
                   type="text"
                   maxLength={8}
+                  inputMode="numeric"
                   placeholder="71234567"
                   value={nuevoDni}
                   onChange={(e) => setNuevoDni(e.target.value)}
@@ -892,6 +766,7 @@ function PacientesContent() {
                 <label className="font-semibold text-slate-700">Nombres *</label>
                 <input
                   type="text"
+                  maxLength={LARGO_MAXIMO.nombres}
                   placeholder="Ej. Valeria"
                   value={nuevoNombres}
                   onChange={(e) => setNuevoNombres(e.target.value)}
@@ -902,6 +777,7 @@ function PacientesContent() {
                 <label className="font-semibold text-slate-700">Apellido Paterno *</label>
                 <input
                   type="text"
+                  maxLength={LARGO_MAXIMO.apellidoPaterno}
                   placeholder="Ej. Castillo"
                   value={nuevoPaterno}
                   onChange={(e) => setNuevoPaterno(e.target.value)}
@@ -909,9 +785,10 @@ function PacientesContent() {
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="font-semibold text-slate-700">Apellido Materno</label>
+                <label className="font-semibold text-slate-700">Apellido Materno *</label>
                 <input
                   type="text"
+                  maxLength={LARGO_MAXIMO.apellidoMaterno}
                   placeholder="Ej. Flores"
                   value={nuevoMaterno}
                   onChange={(e) => setNuevoMaterno(e.target.value)}
@@ -922,26 +799,18 @@ function PacientesContent() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
               <div className="flex flex-col gap-1">
-                <label className="font-semibold text-slate-700">Fecha de Nacimiento</label>
+                <label className="font-semibold text-slate-700">Fecha de Nacimiento *</label>
                 <input
                   type="date"
+                  min={`${new Date().getFullYear() - 120}-01-01`}
+                  max={new Date().toLocaleDateString("en-CA")}
                   value={nuevoNacimiento}
                   onChange={(e) => setNuevoNacimiento(e.target.value)}
                   className="h-9 px-3 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:bg-white"
                 />
               </div>
-              <div className="flex flex-col gap-1">
-                <label className="font-semibold text-slate-700">Seguro / Financiador</label>
-                <select
-                  value={nuevoSeguro}
-                  onChange={(e) => setNuevoSeguro(e.target.value)}
-                  className="h-9 px-3 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:bg-white"
-                >
-                  <option value="Rímac Seguros">Rímac Seguros</option>
-                  <option value="Pacífico Salud">Pacífico Salud</option>
-                  <option value="EPS Sanitas">EPS Sanitas</option>
-                  <option value="Particular">Particular</option>
-                </select>
+              <div className="flex flex-col gap-1 text-[11px] text-slate-500 justify-end pb-1">
+                El convenio o seguro se registra en Caja al liquidar la atención.
               </div>
             </div>
 
@@ -949,7 +818,9 @@ function PacientesContent() {
               <div className="flex flex-col gap-1">
                 <label className="font-semibold text-slate-700">Teléfono Móvil</label>
                 <input
-                  type="text"
+                  type="tel"
+                  inputMode="tel"
+                  maxLength={20}
                   placeholder="+51 987 654 321"
                   value={nuevoTelefono}
                   onChange={(e) => setNuevoTelefono(e.target.value)}
@@ -960,7 +831,8 @@ function PacientesContent() {
                 <label className="font-semibold text-slate-700">Correo Electrónico</label>
                 <input
                   type="email"
-                  placeholder="valeria.castillo@gmail.com"
+                  maxLength={LARGO_MAXIMO.email}
+                  placeholder="valeria.castillo@example.pe"
                   value={nuevoEmail}
                   onChange={(e) => setNuevoEmail(e.target.value)}
                   className="h-9 px-3 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:bg-white"
@@ -972,6 +844,7 @@ function PacientesContent() {
               <label className="font-semibold text-slate-700">Dirección</label>
               <input
                 type="text"
+                maxLength={LARGO_MAXIMO.direccion}
                 placeholder="Av. Las Camelias 412, San Borja"
                 value={nuevoDireccion}
                 onChange={(e) => setNuevoDireccion(e.target.value)}
@@ -983,6 +856,7 @@ function PacientesContent() {
               <label className="font-semibold text-slate-700">Alergias Conocidas</label>
               <input
                 type="text"
+                maxLength={LARGO_MAXIMO.alergias}
                 placeholder="Ej. Penicilina, AINEs (o 'Ninguna')"
                 value={nuevoAlergias}
                 onChange={(e) => setNuevoAlergias(e.target.value)}
@@ -990,9 +864,19 @@ function PacientesContent() {
               />
             </div>
 
+            <p className="text-[11px] text-slate-500">* Obligatorio. Indique al menos un correo o un teléfono para los recordatorios.</p>
+            {errorAlta && (
+              <div role="alert" data-testid="alta-error" className="rounded-lg border border-red-200 bg-red-50 text-red-800 px-3 py-2 text-xs">
+                {errorAlta}
+              </div>
+            )}
+
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
               <button
-                onClick={() => setModalNuevoOpen(false)}
+                onClick={() => {
+                  setModalNuevoOpen(false);
+                  setErrorAlta(null);
+                }}
                 className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold"
                 type="button"
               >
@@ -1004,7 +888,7 @@ function PacientesContent() {
                 className="px-5 py-2 bg-[#1a446c] hover:bg-[#133556] text-white rounded-lg text-xs font-semibold shadow-sm disabled:opacity-50"
                 type="button"
               >
-                {guardando ? "Registrando..." : "Registrar y Generar HC"}
+                {guardando ? "Registrando..." : "Registrar paciente"}
               </button>
             </div>
           </div>

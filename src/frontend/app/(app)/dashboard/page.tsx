@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../context/auth-context";
+import { useHydrated } from "../../lib/use-hydrated";
 import { MODULE_CARDS, canCreateCitas, isMedico, navForRole } from "../../lib/nav";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "";
@@ -29,6 +30,7 @@ interface MiCita {
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const hydrated = useHydrated();
   const router = useRouter();
   const [citas, setCitas] = useState<MiCita[]>([]);
   const [cargandoCitas, setCargandoCitas] = useState(false);
@@ -53,7 +55,7 @@ export default function DashboardPage() {
     };
   }, [user]);
 
-  if (!user) {
+  if (!hydrated || !user) {
     return (
     <div className="w-full min-h-[40vh] flex items-center justify-center text-on-surface-variant font-label-md">
       Cargando…

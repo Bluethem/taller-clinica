@@ -30,6 +30,13 @@ export class PacientesController {
     return this.pacientesService.getDirectorio(q, filtro);
   }
 
+  /** KPIs del directorio (antes de ':id' para que no lo capture). */
+  @Get('resumen')
+  @Roles('medico', 'enfermera', 'admision', 'administrador')
+  obtenerResumen() {
+    return this.pacientesService.getResumen();
+  }
+
   @Get(':id')
   @Roles('medico', 'enfermera', 'admision', 'administrador')
   obtenerFicha(@Param('id') id: string) {

@@ -1,4 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { PublicarResultadoDto } from './dto/publicar-resultado.dto.js';
 
@@ -9,7 +14,7 @@ export interface OrdenLaboratorio {
   pacienteId: string;
   pacienteNombre: string;
   pacienteDni: string;
-  pacienteEdad: number;
+  pacienteEdad: number | null;
   examenId: number;
   examenCodigo: string;
   examenNombre: string;
@@ -22,17 +27,30 @@ export interface OrdenLaboratorio {
   tubo: string;
   muestra: string;
   fechaToma: string;
-  bioquimico: string;
+  /** Quien registró el resultado; null mientras está pendiente. */
+  bioquimico: string | null;
   valores: {
-    colTotal: number;
-    trigliceridos: number;
-    colHdl: number;
-    colLdl: number;
+    colTotal: number | null;
+    trigliceridos: number | null;
+    colHdl: number | null;
+    colLdl: number | null;
   };
   resultadoValor?: string;
   resultadoUnidad?: string;
   resultadoRango?: string;
   observaciones: string;
+  /** Último rechazo de muestra sin resultado posterior (requiere nueva toma). */
+  rechazo: { motivo: string; en: string; por: string } | null;
+}
+
+/** Tiempo desde que se creó la orden, p. ej. "hace 3 h"; reemplaza las metas fijas de 2 h / 4 h. */
+export function tiempoTranscurrido(desde: Date | string | null, ahora: Date = new Date()): string {
+  if (!desde) return 'sin fecha';
+  const minutos = Math.max(0, Math.floor((ahora.getTime() - new Date(desde).getTime()) / 60000));
+  if (minutos < 60) return `hace ${minutos} min`;
+  const horas = Math.floor(minutos / 60);
+  if (horas < 24) return `hace ${horas} h`;
+  return `hace ${Math.floor(horas / 24)} d`;
 }
 
 @Injectable()
@@ -45,7 +63,7 @@ export class LaboratorioService {
         SELECT
           o.id AS orden_id,
           oi.id AS orden_item_id,
-          'ORD-LAB-2026-' || LPAD(SUBSTRING(o.id::text, 1, 4), 4, '0') AS codigo_orden,
+          'ORD-LAB-' || to_char(o.creada_en, 'YYYY') || '-' || UPPER(RIGHT(o.id::text, 6)) AS codigo_orden,
           p.id AS paciente_id,
           p.nombres || ' ' || p.apellido_paterno || ' ' || COALESCE(p.apellido_materno, '') AS paciente_nombre,
           p.numero_documento AS paciente_dni,
@@ -63,7 +81,11 @@ export class LaboratorioService {
           r.rango_referencia AS resultado_rango,
           r.archivo_url AS resultado_archivo,
           r.observaciones AS resultado_obs,
-          r.registrado_en
+          r.registrado_en,
+          ur.nombres || ' ' || ur.apellidos AS bioquimico_nombre,
+          rz.detalle->>'motivo' AS rechazo_motivo,
+          rz.ocurrio_en AS rechazo_en,
+          rz.por AS rechazo_por
         FROM laboratorio.orden o
         JOIN laboratorio.orden_item oi ON oi.orden_id = o.id
         JOIN laboratorio.examen e ON e.id = oi.examen_id
@@ -72,6 +94,17 @@ export class LaboratorioService {
         LEFT JOIN seguridad.usuario u ON u.id = m.usuario_id
         LEFT JOIN agenda.especialidad esp ON esp.id = m.especialidad_id
         LEFT JOIN laboratorio.resultado r ON r.orden_item_id = oi.id
+        LEFT JOIN seguridad.usuario ur ON ur.id = r.registrado_por
+        LEFT JOIN LATERAL (
+          SELECT b.detalle, b.ocurrio_en, ub.nombres || ' ' || ub.apellidos AS por
+            FROM auditoria.bitacora b
+            LEFT JOIN seguridad.usuario ub ON ub.id = b.usuario_id
+           WHERE b.recurso = 'laboratorio.orden_item'
+             AND b.recurso_id = oi.id
+             AND b.detalle->>'accion' = 'RECHAZAR_MUESTRA'
+           ORDER BY b.ocurrio_en DESC
+           LIMIT 1
+        ) rz ON r.id IS NULL
         ORDER BY
           CASE WHEN r.id IS NULL THEN 0 ELSE 1 END ASC,
           o.creada_en DESC,
@@ -108,10 +141,10 @@ export class LaboratorioService {
         }
 
         // Extracción de valores bioquímicos si ya existen
-        let colTotal = 215;
-        let trigliceridos = 160;
-        let colHdl = 48;
-        let colLdl = 135;
+        let colTotal: number | null = null;
+        let trigliceridos: number | null = null;
+        let colHdl: number | null = null;
+        let colLdl: number | null = null;
 
         if (row.resultado_valor) {
           const ctMatch = row.resultado_valor.match(/(?:Colesterol\s*(?:total)?[:\s]*)(\d+)/i);
@@ -132,7 +165,7 @@ export class LaboratorioService {
               hour: '2-digit',
               minute: '2-digit',
             })
-          : 'Hoy, 07:30 hrs';
+          : '';
 
         return {
           ordenId: row.orden_id,
@@ -141,20 +174,22 @@ export class LaboratorioService {
           pacienteId: row.paciente_id,
           pacienteNombre: row.paciente_nombre.trim(),
           pacienteDni: row.paciente_dni,
-          pacienteEdad: row.paciente_edad || 35,
+          pacienteEdad: row.paciente_edad ?? null,
           examenId: row.examen_id,
           examenCodigo: row.examen_codigo,
           examenNombre: row.examen_nombre,
           examenDetalle: row.examen_detalle,
           medicoNombre: row.medico_nombre,
           prioridad,
-          tiempo: esUrgente ? '2h · Urgente' : '4h · Rutina',
+          tiempo: esValidado
+            ? 'Validado'
+            : `${esUrgente ? 'Urgente' : 'Rutina'} · ${tiempoTranscurrido(row.creada_en)}`,
           estado,
           hc: `HC-${row.paciente_dni.slice(-6)}`,
           tubo,
           muestra,
           fechaToma,
-          bioquimico: 'Lic. Patricia Morales (CQFP 1482)',
+          bioquimico: row.bioquimico_nombre ?? null,
           valores: {
             colTotal,
             trigliceridos,
@@ -162,13 +197,16 @@ export class LaboratorioService {
             colLdl,
           },
           resultadoValor: row.resultado_valor || '',
-          resultadoUnidad: row.resultado_unidad || 'mg/dL',
+          resultadoUnidad: row.resultado_unidad || '',
           resultadoRango: row.resultado_rango || '',
-          observaciones:
-            row.resultado_obs ||
-            (esValidado
-              ? 'Resultados procesados y validados analíticamente.'
-              : 'Muestra sin hemólisis ni lipemia. En espera de validación.'),
+          observaciones: row.resultado_obs || '',
+          rechazo: row.rechazo_motivo
+            ? {
+                motivo: row.rechazo_motivo,
+                en: new Date(row.rechazo_en).toISOString(),
+                por: row.rechazo_por ?? '',
+              }
+            : null,
         };
       });
     } catch (err: any) {
@@ -181,20 +219,18 @@ export class LaboratorioService {
     dto: PublicarResultadoDto,
     usuarioId: string,
   ): Promise<{ success: boolean; id: string; mensaje: string }> {
-    let valorCadena = dto.resultadoValor;
+    let valorCadena = dto.resultadoValor?.trim();
+    if (!valorCadena && dto.colTotal !== undefined) {
+      valorCadena = `Colesterol Total: ${dto.colTotal} mg/dL; Triglicéridos: ${dto.trigliceridos} mg/dL; HDL: ${dto.colHdl} mg/dL; LDL: ${dto.colLdl} mg/dL`;
+    }
+    // Un resultado clínico nunca se completa con un texto por defecto.
     if (!valorCadena) {
-      if (dto.colTotal !== undefined) {
-        valorCadena = `Colesterol Total: ${dto.colTotal} mg/dL; Triglicéridos: ${dto.trigliceridos} mg/dL; HDL: ${dto.colHdl} mg/dL; LDL: ${dto.colLdl} mg/dL`;
-      } else {
-        valorCadena = 'Resultado analítico validado y conforme';
-      }
+      throw new BadRequestException('El resultado del examen es obligatorio.');
     }
 
     const rangoReferencia = dto.rangoReferencia || 'CT < 200; TG < 150; HDL > 50; LDL < 100';
     const unidad = dto.unidad || 'mg/dL';
-    const archivoUrl =
-      dto.archivoUrl ||
-      'https://archivos.sanrafael.example.pe/lab/Reporte_Laboratorio_Firmado.pdf';
+    const archivoUrl = dto.archivoUrl?.trim() || null;
 
     // Insertar o actualizar resultado en laboratorio.resultado (UPSERT)
     const result = await this.dataSource.query(
@@ -254,4 +290,42 @@ export class LaboratorioService {
       mensaje: 'Resultado publicado con éxito en la historia clínica del paciente',
     };
   }
+
+  /**
+   * Rechaza la muestra de un ítem pendiente (hemólisis, lipemia, muestra
+   * insuficiente…). No crea un resultado: el ítem sigue pendiente y queda
+   * marcado para nueva toma. El rechazo se guarda en la bitácora de auditoría.
+   */
+  async rechazarMuestra(
+    ordenItemId: string,
+    motivoEntrada: string | undefined,
+    usuarioId: string,
+  ): Promise<{ ordenItemId: string; mensaje: string }> {
+    if (!/^[0-9a-f-]{36}$/i.test(ordenItemId)) {
+      throw new BadRequestException('El id del ítem de la orden no es válido.');
+    }
+    const motivo = (motivoEntrada ?? '').trim();
+    if (motivo.length < 5 || motivo.length > 200) {
+      throw new BadRequestException('Indique el motivo del rechazo (entre 5 y 200 caracteres).');
+    }
+    const [item] = await this.dataSource.query(
+      `SELECT oi.id, o.paciente_id, r.id AS resultado_id
+         FROM laboratorio.orden_item oi
+         JOIN laboratorio.orden o ON o.id = oi.orden_id
+         LEFT JOIN laboratorio.resultado r ON r.orden_item_id = oi.id
+        WHERE oi.id = $1`,
+      [ordenItemId],
+    );
+    if (!item) throw new NotFoundException('Ítem de orden no encontrado.');
+    if (item.resultado_id) {
+      throw new ConflictException('El examen ya tiene un resultado publicado: no se puede rechazar la muestra.');
+    }
+    await this.dataSource.query(
+      `INSERT INTO auditoria.bitacora (usuario_id, accion, recurso, recurso_id, paciente_id, detalle)
+       VALUES ($1, 'ESCRITURA', 'laboratorio.orden_item', $2, $3, $4::jsonb)`,
+      [usuarioId, ordenItemId, item.paciente_id, JSON.stringify({ accion: 'RECHAZAR_MUESTRA', motivo })],
+    );
+    return { ordenItemId, mensaje: 'Muestra rechazada: el examen queda pendiente de nueva toma.' };
+  }
+
 }

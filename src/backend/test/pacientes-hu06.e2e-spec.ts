@@ -37,7 +37,7 @@ describe('Pacientes: actualizar datos y registrar antecedentes (HU06)', () => {
         tipoDocumento: 'DNI',
         numeroDocumento: dni,
         nombres: 'Prueba',
-        apellidoPaterno: 'Hu06',
+        apellidoPaterno: 'Hachiseis',
         apellidoMaterno: 'Ficticia',
         fechaNacimiento: '1990-05-10',
         sexo: 'F',

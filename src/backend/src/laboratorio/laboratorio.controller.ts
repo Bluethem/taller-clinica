@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { Roles } from '../seguridad/decorators/roles.decorator.js';
 import { UsuarioActual } from '../seguridad/decorators/usuario-actual.decorator.js';
 import type { UserSession } from '../seguridad/seguridad.service.js';
@@ -24,5 +24,14 @@ export class LaboratorioController {
     @UsuarioActual() usuario: UserSession,
   ) {
     return this.laboratorioService.guardarResultado(dto, usuario.id);
+  }
+
+  @Post('ordenes/:ordenItemId/rechazo')
+  rechazarMuestra(
+    @Param('ordenItemId') ordenItemId: string,
+    @Body() body: { motivo?: string },
+    @UsuarioActual() usuario: UserSession,
+  ) {
+    return this.laboratorioService.rechazarMuestra(ordenItemId, body?.motivo, usuario.id);
   }
 }

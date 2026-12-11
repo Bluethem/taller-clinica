@@ -79,7 +79,10 @@ describe('Servicios: la autoría es el usuario de la sesión', () => {
   });
 
   it('pacientes.crearPaciente registra creado_por con el usuario de la sesión', async () => {
-    await new PacientesService({ query } as never, { registrar: vi.fn() } as never).crearPaciente(
+    await new PacientesService(
+      { query, transaction: (fn: (m: unknown) => unknown) => fn({ query }) } as never,
+      { registrar: vi.fn() } as never,
+    ).crearPaciente(
       {
         tipoDocumento: 'DNI',
         numeroDocumento: '70009999',
@@ -88,6 +91,7 @@ describe('Servicios: la autoría es el usuario de la sesión', () => {
         apellidoMaterno: 'Demo',
         fechaNacimiento: '1990-01-01',
         sexo: 'F',
+        email: 'prueba.ficticia@example.pe',
         alergias: 'Ninguna (dato ficticio)',
       },
       USUARIO_ID,

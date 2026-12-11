@@ -11,6 +11,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempts, setAttempts] = useState(3);
+  const [ayudaClave, setAyudaClave] = useState(false);
 
   const { setUser } = useAuth();
   const router = useRouter();
@@ -194,11 +195,22 @@ export default function LoginPage() {
                   <button
                     type="button"
                     className="inline-flex items-center gap-1.5 text-label-md font-label-md text-secondary hover:text-primary hover:underline transition-colors"
-                    onClick={() => alert("Canal de soporte: Central telefónica Anexo 402 o correo a soporte@sanrafael.pe")}
+                    aria-expanded={ayudaClave}
+                    aria-controls="ayuda-clave"
+                    onClick={() => setAyudaClave((v) => !v)}
                   >
                     <span className="material-symbols-outlined text-[16px]">contact_support</span>
-                    <span>¿Olvidó su contraseña? Contactar a Soporte TI (Anexo 402)</span>
+                    <span>¿Olvidó su contraseña?</span>
                   </button>
+                  {ayudaClave && (
+                    <p
+                      id="ayuda-clave"
+                      className="mt-2 text-left rounded-lg bg-surface-container-low border border-outline-variant px-3 py-2 font-body-sm text-body-sm text-on-surface-variant"
+                    >
+                      Pida al administrador del sistema que le asigne una nueva contraseña desde{" "}
+                      <strong>Administración → Usuarios → Clave</strong>. Por seguridad, la contraseña no se envía por correo.
+                    </p>
+                  )}
                 </div>
               </div>
             </form>

@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../context/auth-context";
+import { useHydrated } from "../../lib/use-hydrated";
 import { canCreateCitas, isMedico } from "../../lib/nav";
 
 // ── Tipos ────────────────────────────────────────────────────────────────────
@@ -56,6 +57,7 @@ const DIAS = ["Lun", "Mar", "Mié", "Jue", "Vie"];
 
 function AgendaPageContent() {
   const { user, loading } = useAuth();
+  const hydrated = useHydrated();
   const router = useRouter();
 
   useEffect(() => {
@@ -280,7 +282,7 @@ function AgendaPageContent() {
   }, [user]);
 
   // ── Render ─────────────────────────────────────────────────────────────────
-  if (loading || !user) {
+  if (!hydrated || loading || !user) {
     return (
     <div className="w-full min-h-[40vh] flex items-center justify-center text-on-surface-variant font-label-md">
       Cargando…

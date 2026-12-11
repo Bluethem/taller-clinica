@@ -24,6 +24,7 @@ export interface EntradaClinica {
   duracion: string;
   motivo: string;
   enfermedadActual: string;
+  examenFisico?: string;
   estado: 'cerrada' | 'anulada';
   signosVitales?: {
     presionArterial: string;
@@ -68,6 +69,8 @@ export interface EstudioClinico {
   estado: 'listo' | 'pendiente';
   resumen?: string;
   valores?: Array<{ nombre: string; valor: string; ref: string }>;
+  /** Quien registró el resultado en laboratorio (null si está pendiente). */
+  validadoPor?: string | null;
 }
 
 export interface HistoriaPaciente {
@@ -77,7 +80,7 @@ export interface HistoriaPaciente {
   numeroDocumento: string;
   tipoDocumento: string;
   fechaNacimiento: string;
-  edad: number;
+  edad: number | null;
   sexo: string;
   grupoSanguineo: string;
   numeroHc: string;
@@ -111,20 +114,14 @@ export class HistoriaService {
     }
 
     // Calcular edad estimada si tiene fecha_nacimiento
-    let edad = 38;
+    let edad: number | null = null;
     if (pac.fecha_nacimiento) {
       const fn = new Date(pac.fecha_nacimiento);
       const hoy = new Date();
       edad = hoy.getFullYear() - fn.getFullYear();
     }
 
-    // 2. Verificar si es el paciente principal con datos demo (Mariana Torres)
-    const esPacientePrincipal =
-      pac.numero_documento === '70000001' ||
-      pac.id === '20000000-0000-7000-8000-000000000001';
-
-    // Para pacientes que no son Mariana, obtener sus datos de la base de datos
-    if (!esPacientePrincipal) {
+    {
       // Alergias del paciente
       const antecedentesBd = await this.dataSource.query(
         `SELECT tipo, descripcion FROM pacientes.antecedente WHERE paciente_id = $1`,
@@ -144,7 +141,7 @@ export class HistoriaService {
         [pac.id],
       );
       const convenioNombre = conveniosBd[0]?.convenio || 'Particular';
-      const nroPoliza = conveniosBd[0]?.nro_poliza || 'Sin póliza registrada';
+      const nroPoliza = conveniosBd[0]?.nro_poliza || 'Sin póliza';
 
       // Órdenes y resultados de laboratorio
       const labsBd = await this.dataSource.query(
@@ -154,13 +151,16 @@ export class HistoriaService {
            oi.id AS orden_item_id,
            ex.nombre AS examen_nombre,
            r.valor,
+           r.unidad,
            r.rango_referencia,
+           ur.nombres || ' ' || ur.apellidos AS validado_por,
            r.observaciones,
            r.archivo_url
          FROM laboratorio.orden o
          JOIN laboratorio.orden_item oi ON oi.orden_id = o.id
          JOIN laboratorio.examen ex ON ex.id = oi.examen_id
          LEFT JOIN laboratorio.resultado r ON r.orden_item_id = oi.id
+         LEFT JOIN seguridad.usuario ur ON ur.id = r.registrado_por
          WHERE o.paciente_id = $1
          ORDER BY o.creada_en DESC`,
         [pac.id],
@@ -171,10 +171,25 @@ export class HistoriaService {
         return {
           id: l.orden_item_id,
           titulo: l.examen_nombre,
-          orden: `ORD-${l.orden_id.substring(0, 8).toUpperCase()}`,
+          // Mismo código que muestra Laboratorio: año + últimos 6 caracteres del id.
+          orden: `ORD-LAB-${new Date(l.creada_en).getFullYear()}-${l.orden_id.slice(-6).toUpperCase()}`,
           fecha: new Date(l.creada_en).toLocaleDateString('es-PE'),
           estado: tieneResultado ? ('listo' as const) : ('pendiente' as const),
-          resumen: l.valor || l.observaciones || 'Pendiente de procesamiento en Lab Central',
+          resumen: l.valor || l.observaciones || 'Pendiente de resultado',
+          valores: tieneResultado
+            ? [
+                {
+                  nombre: l.examen_nombre,
+                  // La unidad se agrega solo si el valor no la trae ya escrita.
+                  valor:
+                    l.valor && l.unidad && !String(l.valor).includes(l.unidad)
+                      ? `${l.valor} ${l.unidad}`
+                      : l.valor || 'Ver archivo adjunto',
+                  ref: l.rango_referencia || 'sin rango registrado',
+                },
+              ]
+            : undefined,
+          validadoPor: l.validado_por ?? null,
         };
       });
 
@@ -189,8 +204,8 @@ export class HistoriaService {
            u.nombres || ' ' || u.apellidos AS medico_nombre,
            m.cmp,
            esp.nombre AS especialidad,
-           COALESCE(c.codigo, 'C-101') AS consultorio_codigo,
-           COALESCE(c.piso, 1) AS consultorio_piso,
+           c.codigo AS consultorio_codigo,
+           c.piso AS consultorio_piso,
            a.id AS anulacion_id,
            a.motivo AS anulacion_motivo,
            a.anulado_en,
@@ -253,7 +268,7 @@ export class HistoriaService {
         recetaMap.get(r.entrada_id)!.push({
           nombre: r.medicamento,
           dosis: `${r.dosis} · ${r.frecuencia} por ${r.duracion_dias} días`,
-          despacho: 'Farmacia Central',
+          despacho: '',
         });
       });
 
@@ -282,7 +297,9 @@ export class HistoriaService {
         return {
           id: e.id,
           especialidad: e.especialidad,
-          consultorio: `Consultorio ${e.consultorio_codigo} · Piso ${e.consultorio_piso}`,
+          consultorio: e.consultorio_codigo
+            ? `Consultorio ${e.consultorio_codigo} · Piso ${e.consultorio_piso}`
+            : 'Sin consultorio asociado',
           medicoNombre: `Dr(a). ${e.medico_nombre}`,
           cmp: e.cmp,
           fecha: fechaStr,
@@ -290,24 +307,10 @@ export class HistoriaService {
           duracion: '30 min',
           motivo: e.motivo_consulta,
           enfermedadActual: e.enfermedad_actual,
+          examenFisico: e.examen_fisico ?? undefined,
           estado: esAnulada ? ('anulada' as const) : ('cerrada' as const),
-          signosVitales: {
-            presionArterial: '120 / 80 mmHg',
-            paEstado: 'Normal',
-            frecuenciaCardiaca: 72,
-            fcEstado: 'Normocardia',
-            saturacionOxigeno: 98,
-            satEstado: 'FiO2 Ambiental',
-            imc: 23.5,
-            imcEstado: 'Normopeso',
-          },
-          diagnosticos: diags.length > 0 ? diags : [
-            {
-              codigo: 'Z00.1',
-              descripcion: 'Control y evaluación médica general',
-              tipo: 'Definitivo',
-            },
-          ],
+          // Sin tabla de signos vitales en el esquema: no se inventan valores.
+          diagnosticos: diags,
           receta: meds.length > 0 ? {
             codigo: `#RX-2026-${e.id.substring(0, 5).toUpperCase()}`,
             vigencia: '30 días',
@@ -330,9 +333,9 @@ export class HistoriaService {
         numeroDocumento: pac.numero_documento,
         tipoDocumento: pac.tipo_documento,
         fechaNacimiento: pac.fecha_nacimiento,
-        edad: edad || 30,
+        edad,
         sexo: pac.sexo === 'M' || pac.sexo === 'Masculino' ? 'Masculino' : 'Femenino',
-        grupoSanguineo: 'O Rh (+)',
+        grupoSanguineo: 'No registrado',
         numeroHc: `HC-${pac.numero_documento ? pac.numero_documento.slice(-6) : '000000'}`,
         convenio: convenioNombre,
         poliza: nroPoliza,
@@ -342,214 +345,6 @@ export class HistoriaService {
       };
     }
 
-    // 3. Obtener anulaciones registradas en la base de datos (para Mariana)
-    const anulacionesBd = await this.dataSource.query(
-      `SELECT a.entrada_id, a.motivo, a.anulado_en,
-              u.nombres || ' ' || u.apellidos AS anulado_por
-       FROM hce.anulacion a
-       JOIN seguridad.usuario u ON u.id = a.anulado_por`,
-    );
-    const anulacionMap = new Map<string, any>(
-      anulacionesBd.map((a: any) => [a.entrada_id, a]),
-    );
-
-    // 4. Entradas base estructuradas de la HCE de Mariana Torres
-    const entradasBase: EntradaClinica[] = [
-      {
-        id: '50000000-0000-7000-8000-000000000002',
-        especialidad: 'Cardiología',
-        consultorio: 'Consultorio C-201 · Piso 2',
-        medicoNombre: 'Dr. Andrés Huamán Vargas',
-        cmp: '48920',
-        rne: '24190 (Cardiología)',
-        fecha: '12 de Octubre, 2026',
-        hora: '14:30 hrs',
-        duracion: '35 min',
-        motivo:
-          'Paciente refiere cefalea matutina de moderada intensidad, acúfenos ocasionales y palpitaciones esporádicas no asociadas a esfuerzo físico intenso en la última semana. Cumple parcialmente con esquema previo.',
-        enfermedadActual:
-          'Hipertensión arterial en control con cefalea ocasional y palpitaciones.',
-        estado: 'cerrada',
-        signosVitales: {
-          presionArterial: '145 / 92 mmHg',
-          paEstado: 'HTA Estadio 1',
-          frecuenciaCardiaca: 84,
-          fcEstado: 'Normocardia',
-          saturacionOxigeno: 98,
-          satEstado: 'FiO2 Ambiental',
-          imc: 24.2,
-          imcEstado: 'Normopeso',
-        },
-        diagnosticos: [
-          {
-            codigo: 'I10',
-            descripcion: 'Hipertensión esencial (primaria)',
-            tipo: 'Definitivo',
-          },
-          {
-            codigo: 'R00.2',
-            descripcion: 'Palpitaciones',
-            tipo: 'Presuntivo',
-          },
-        ],
-        receta: {
-          codigo: '#RX-2026-99318',
-          vigencia: '30 días',
-          medicamentos: [
-            {
-              nombre: '1. Losartán Potásico 50 mg (Tableta recubierta)',
-              dosis: 'Dosis: 1 tableta cada 24 horas por vía oral, en ayunas por 30 días.',
-              despacho: 'Despacho Farmacia Central',
-            },
-            {
-              nombre: '2. Amlodipino Besilato 5 mg (Tableta)',
-              dosis: 'Dosis: 1 tableta cada 24 horas por vía oral a las 20:00 hrs por 30 días.',
-              despacho: 'Despacho Farmacia Central',
-            },
-          ],
-          indicacionesNoFarmacologicas:
-            'Reducción de consumo de sodio a < 2g/día. Control diario de PA matutina por 7 días en libreta ambulatoria.',
-        },
-      },
-      {
-        id: '50000000-0000-7000-8000-000000000003',
-        especialidad: 'Medicina General',
-        consultorio: 'Consultorio MG-104',
-        medicoNombre: 'Dr. Carlos Mendoza Arana',
-        cmp: '35102',
-        fecha: '15 de Agosto, 2026',
-        hora: '11:15 hrs',
-        duracion: '15 min',
-        motivo: 'Registro ingresado en historia de homónima por error de tipeo en admisión.',
-        enfermedadActual: 'Error en asignación de paciente.',
-        estado: 'anulada',
-        diagnosticos: [
-          {
-            codigo: 'J02.9',
-            descripcion: 'Faringitis aguda, no especificada',
-            tipo: 'Presuntivo',
-          },
-        ],
-        anulacion: {
-          codigo: '#ANUL-2026-0881',
-          anuladoPor: 'Dr. Carlos Mendoza',
-          anuladoEn: '15/08/2026 a las 11:45 hrs',
-          motivo:
-            'Registro ingresado en historia de homónima por error de tipeo en admisión. Reasignado a HC correcta (#HC-884918 Mariana Torres Quintanilla). No hubo prescripción dispensada.',
-          diagnosticoErroneo: 'J02.9 · Faringitis aguda, no especificada.',
-          prescripcionCancelada:
-            'Amoxicilina 500mg cápsulas VO c/8h por 7 días. (CANCELADA - PACIENTE ES ALÉRGICA A PENICILINA).',
-        },
-      },
-      {
-        id: '50000000-0000-7000-8000-000000000001',
-        especialidad: 'Medicina General',
-        consultorio: 'Consultorio MG-102',
-        medicoNombre: 'Dr. Juan Carlos Vega Rivas',
-        cmp: '39102',
-        fecha: '10 de Mayo, 2026',
-        hora: '09:15 hrs',
-        duracion: '20 min',
-        motivo:
-          'Paciente refiere epigastralgia urente de 2 semanas de evolución tras ingesta de alimentos condimentados, acompañada de pirosis nocturna. Niega náuseas o vómitos.',
-        enfermedadActual:
-          'Cuadro compatible con gastritis aguda erosiva moderada.',
-        estado: 'cerrada',
-        diagnosticos: [
-          {
-            codigo: 'K29.7',
-            descripcion: 'Gastritis, no especificada',
-            tipo: 'Definitivo',
-          },
-        ],
-        receta: {
-          codigo: '#RX-2026-44120',
-          vigencia: '28 días',
-          medicamentos: [
-            {
-              nombre: 'Omeprazol 20 mg (Cápsula con microgránulos gastrorresistentes)',
-              dosis: 'Tomar 1 cápsula 30 minutos antes del desayuno por 28 días. Dieta blanda fraccionada.',
-              despacho: 'Despacho Farmacia Central',
-            },
-          ],
-        },
-      },
-    ];
-
-    // Sincronizar anulaciones desde la BD si un usuario anula una entrada
-    const entradasProcesadas = entradasBase.map((e) => {
-      const anulBd = anulacionMap.get(e.id);
-      if (anulBd) {
-        return {
-          ...e,
-          estado: 'anulada' as const,
-          anulacion: e.anulacion || {
-            codigo: `#ANUL-${e.id.substring(0, 8).toUpperCase()}`,
-            anuladoPor: anulBd.anulado_por,
-            anuladoEn: new Date(anulBd.anulado_en).toLocaleString('es-PE'),
-            motivo: anulBd.motivo,
-          },
-        };
-      }
-      return e;
-    });
-
-    return {
-      pacienteId: pac.id,
-      nombres: pac.nombres,
-      apellidos: `${pac.apellido_paterno} ${pac.apellido_materno || ''}`.trim(),
-      numeroDocumento: pac.numero_documento,
-      tipoDocumento: pac.tipo_documento,
-      fechaNacimiento: pac.fecha_nacimiento,
-      edad: edad || 38,
-      sexo: pac.sexo === 'M' || pac.sexo === 'Masculino' ? 'Masculino' : 'Femenino',
-      grupoSanguineo: 'O Rh (+)',
-      numeroHc: pac.numero_documento ? `HC-${pac.numero_documento.slice(-6)}` : 'HC-884920',
-      convenio: 'EPS Andina Salud (Copago 15%)',
-      poliza: '#904-88219-01',
-      alertasCriticas: [
-        'Alergia severa: Penicilina y derivados',
-        'Alergia: AINEs (Ibuprofeno / Naproxeno)',
-      ],
-      entradas: entradasProcesadas,
-      estudios: [
-        {
-          id: '61000000-0000-7000-8000-000000000001',
-          titulo: 'Perfil Lipídico Completo',
-          orden: 'ORD-2026-90412',
-          fecha: '10/10/2026',
-          estado: 'listo',
-          resumen: 'Colesterol Total: 215 mg/dL (H) · Triglicéridos: 148 mg/dL',
-          valores: [
-            { nombre: 'Colesterol Total', valor: '215 mg/dL', ref: '< 200' },
-            { nombre: 'Triglicéridos', valor: '148 mg/dL', ref: '< 150' },
-            { nombre: 'Colesterol HDL', valor: '48 mg/dL', ref: '> 50' },
-            { nombre: 'Colesterol LDL', valor: '135 mg/dL', ref: '< 100' },
-          ],
-        },
-        {
-          id: '61000000-0000-7000-8000-000000000003',
-          titulo: 'Hemograma Automatizado',
-          orden: 'ORD-2026-90413',
-          fecha: '10/10/2026',
-          estado: 'listo',
-          resumen: 'Hemoglobina: 13.8 g/dL · Leucocitos: 7,200 /uL',
-          valores: [
-            { nombre: 'Hemoglobina', valor: '13.8 g/dL', ref: '12.0 - 15.5' },
-            { nombre: 'Leucocitos', valor: '7,200 /uL', ref: '4,500 - 11,000' },
-            { nombre: 'Plaquetas', valor: '245,000 /uL', ref: '150,000 - 450,000' },
-          ],
-        },
-        {
-          id: '61000000-0000-7000-8000-000000000005',
-          titulo: 'Papanicolaou (PAP Base Líquida)',
-          orden: 'ORD-2026-88190',
-          fecha: '08/10/2026',
-          estado: 'pendiente',
-          resumen: 'Pendiente en Lab Central · Procesamiento histológico',
-        },
-      ],
-    };
   }
 
   async anularEntrada(

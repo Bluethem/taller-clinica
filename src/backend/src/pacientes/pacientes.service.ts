@@ -12,6 +12,7 @@ import {
   RegistrarAntecedenteDto,
   TIPOS_ANTECEDENTE,
 } from './dto/registrar-antecedente.dto.js';
+import { validarDatosPaciente } from './validacion-paciente.js';
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -45,7 +46,7 @@ export interface PacienteDirectorio {
   apellidos: string;
   nombreCompleto: string;
   iniciales: string;
-  edad: number;
+  edad: number | null;
   sexo: 'Femenino' | 'Masculino';
   tipoDocumento: string;
   numeroDocumento: string;
@@ -97,11 +98,39 @@ export class PacientesService {
     private readonly auditoria: AuditoriaService,
   ) {}
 
+  /** KPIs del directorio, calculados en la BD (no a partir de la lista mostrada). */
+  async getResumen(): Promise<{
+    totalPacientes: number;
+    nuevosMes: number;
+    citasHoy: number;
+    atendidosMes: number;
+  }> {
+    const [r] = await this.dataSource.query(
+      `SELECT
+         (SELECT count(*) FROM pacientes.paciente)::int AS total,
+         (SELECT count(*) FROM pacientes.paciente
+           WHERE creado_en >= date_trunc('month', now() AT TIME ZONE 'America/Lima') AT TIME ZONE 'America/Lima')::int AS nuevos_mes,
+         (SELECT count(*) FROM agenda.cita
+           WHERE estado IN ('programada','confirmada')
+             AND (inicio AT TIME ZONE 'America/Lima')::date = (now() AT TIME ZONE 'America/Lima')::date)::int AS citas_hoy,
+         (SELECT count(DISTINCT paciente_id) FROM agenda.cita
+           WHERE estado = 'atendida'
+             AND inicio >= date_trunc('month', now() AT TIME ZONE 'America/Lima') AT TIME ZONE 'America/Lima')::int AS atendidos_mes`,
+    );
+    return {
+      totalPacientes: Number(r.total),
+      nuevosMes: Number(r.nuevos_mes),
+      citasHoy: Number(r.citas_hoy),
+      atendidosMes: Number(r.atendidos_mes),
+    };
+  }
+
   async getDirectorio(q?: string, filtro?: string): Promise<PacienteDirectorio[]> {
     try {
-      // DISTINCT ON elimina duplicados por nombre completo, conservando el registro más antiguo
+      // DISTINCT ON (p.id): una fila por paciente (el JOIN de convenios puede repetirlo).
+      // Antes era por nombre y ocultaba homónimos con distinto documento.
       const rows = await this.dataSource.query(
-        `SELECT DISTINCT ON (p.nombres, p.apellido_paterno, p.apellido_materno)
+        `SELECT DISTINCT ON (p.id)
            p.id,
            p.tipo_documento,
            p.numero_documento,
@@ -157,7 +186,7 @@ export class PacientesService {
          FROM pacientes.paciente p
          LEFT JOIN facturacion.paciente_convenio pc ON pc.paciente_id = p.id
          LEFT JOIN facturacion.convenio c ON c.id = pc.convenio_id
-         ORDER BY p.nombres, p.apellido_paterno, p.apellido_materno, p.creado_en ASC`,
+         ORDER BY p.id, pc.vigente_desde DESC NULLS LAST`,
       );
 
       let lista: PacienteDirectorio[] = rows.map((bp: any) => {
@@ -165,8 +194,9 @@ export class PacientesService {
         const apellidos = `${bp.apellido_paterno} ${bp.apellido_materno || ''}`.trim();
         const nombreCompleto = `${nombres} ${apellidos}`;
         const iniciales = `${nombres.charAt(0)}${bp.apellido_paterno.charAt(0)}`.toUpperCase();
-        const birthYear = bp.fecha_nacimiento ? new Date(bp.fecha_nacimiento).getFullYear() : 1990;
-        const edad = new Date().getFullYear() - birthYear;
+        const edad = bp.fecha_nacimiento
+          ? new Date().getFullYear() - new Date(bp.fecha_nacimiento).getFullYear()
+          : null;
         const seguroLimpio = (bp.seguro || 'Particular').replace(' (ficticia)', '');
 
         let seguroClase = 'bg-slate-100 text-slate-700 border-slate-200';
@@ -199,8 +229,8 @@ export class PacientesService {
           estadoClase = 'bg-amber-100 text-amber-800';
         }
 
-        const ultEsp = bp.especialidad_reciente || 'Medicina General';
-        const ultMed = bp.medico_tratante ? `Dr(a). ${bp.medico_tratante}` : 'Consultorios externos';
+        const ultEsp = bp.especialidad_reciente || 'Sin atenciones';
+        const ultMed = bp.medico_tratante ? `Dr(a). ${bp.medico_tratante}` : '—';
 
         return {
           id: bp.id,
@@ -221,14 +251,16 @@ export class PacientesService {
           },
           estado: estadoTexto,
           estadoClase,
-          telefono: bp.telefono || '+51 900 000 000',
-          email: bp.email || `${bp.numero_documento}@clinica.pe`,
-          direccion: bp.direccion || 'Sede San Borja',
+          telefono: bp.telefono || 'No registrado',
+          email: bp.email || 'No registrado',
+          direccion: bp.direccion || 'No registrada',
           alergias: bp.alergias || 'Ninguna registrada',
-          diagnosticoReciente: bp.diagnostico_reciente || 'Control médico preventivo',
+          diagnosticoReciente: bp.diagnostico_reciente || 'Sin diagnósticos registrados',
           medicoTratante: ultMed,
         };
       });
+
+      lista.sort((a, b) => a.nombreCompleto.localeCompare(b.nombreCompleto, 'es'));
 
       // Filtro por texto si existe
       if (q && q.trim()) {
@@ -263,75 +295,76 @@ export class PacientesService {
     dto: CrearPacienteDto,
     usuarioId: string,
   ): Promise<{ success: boolean; id: string; mensaje: string }> {
-    if (!dto.numeroDocumento || !dto.nombres || !dto.apellidoPaterno) {
-      throw new BadRequestException('Documento, nombres y apellido paterno son requeridos');
+    const errorDatos = validarDatosPaciente(dto ?? {});
+    if (errorDatos) {
+      throw new BadRequestException(errorDatos);
     }
-
-    if (
-      (dto.tipoDocumento || 'DNI') === 'DNI' &&
-      !/^\d{8}$/.test(dto.numeroDocumento)
-    ) {
-      throw new BadRequestException('El DNI debe tener exactamente 8 dígitos');
+    const email = dto.email?.trim() || null;
+    const telefono = dto.telefono?.trim() || null;
+    // Sin contactos inventados: el recordatorio (HU02) necesita un canal real.
+    const canal = dto.canalRecordatorio || (email ? 'email' : telefono ? 'sms' : null);
+    if (!canal || (canal === 'email' && !email) || (canal === 'sms' && !telefono)) {
+      throw new BadRequestException(
+        'Indique un correo o un teléfono: se usa para los recordatorios de cita.',
+      );
     }
 
     const creadorId = usuarioId;
-    const emailDefault = dto.email || `${dto.nombres.toLowerCase().replace(/\s+/g, '')}@ejemplo.pe`;
-    const canal = dto.canalRecordatorio || 'email';
-
-    const insertResult = await this.dataSource.query(
-      `INSERT INTO pacientes.paciente
-         (tipo_documento, numero_documento, nombres, apellido_paterno, apellido_materno,
-          fecha_nacimiento, sexo, telefono, email, direccion, canal_recordatorio, creado_por)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-       RETURNING id`,
-      [
-        dto.tipoDocumento || 'DNI',
-        dto.numeroDocumento,
-        dto.nombres,
-        dto.apellidoPaterno,
-        dto.apellidoMaterno || '',
-        dto.fechaNacimiento || '1995-01-01',
-        dto.sexo || 'F',
-        dto.telefono || null,
-        emailDefault,
-        dto.direccion || null,
-        canal,
-        creadorId,
-      ],
-    );
-
-    const pacienteId = insertResult[0]?.id;
-
-    // Si tiene alergias, insertar antecedente
-    if (dto.alergias) {
-      try {
-        await this.dataSource.query(
-          `INSERT INTO pacientes.antecedente (paciente_id, tipo, descripcion, registrado_por)
-           VALUES ($1, 'alergia', $2, $3)`,
-          [pacienteId, dto.alergias, creadorId],
-        );
-      } catch (err) {
-        console.warn('Error registrando antecedente:', err);
-      }
-    }
-
-    // Registrar en auditoria.bitacora
+    let pacienteId: string;
     try {
-      await this.dataSource.query(
-        `INSERT INTO auditoria.bitacora (usuario_id, accion, recurso, recurso_id, paciente_id, detalle)
-         VALUES ($1, 'ESCRITURA', 'pacientes.paciente', $2, $2, $3::jsonb)`,
-        [
-          creadorId,
-          pacienteId,
-          JSON.stringify({
-            accion: 'REGISTRAR_PACIENTE',
-            documento: dto.numeroDocumento,
-            nombreCompleto: `${dto.nombres} ${dto.apellidoPaterno}`,
-          }),
-        ],
-      );
+      pacienteId = await this.dataSource.transaction(async (m) => {
+        const [fila] = await m.query(
+          `INSERT INTO pacientes.paciente
+             (tipo_documento, numero_documento, nombres, apellido_paterno, apellido_materno,
+              fecha_nacimiento, sexo, telefono, email, direccion, canal_recordatorio, creado_por)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+           RETURNING id`,
+          [
+            dto.tipoDocumento || 'DNI',
+            dto.numeroDocumento.trim().toUpperCase(),
+            dto.nombres.trim(),
+            dto.apellidoPaterno.trim(),
+            dto.apellidoMaterno.trim(),
+            dto.fechaNacimiento,
+            dto.sexo,
+            telefono,
+            email,
+            dto.direccion?.trim() || null,
+            canal,
+            creadorId,
+          ],
+        );
+        const id: string = fila.id;
+
+        // La alergia es dato de seguridad del paciente: si falla, falla el alta completa.
+        if (dto.alergias?.trim()) {
+          await m.query(
+            `INSERT INTO pacientes.antecedente (paciente_id, tipo, descripcion, registrado_por)
+             VALUES ($1, 'alergia', $2, $3)`,
+            [id, dto.alergias.trim(), creadorId],
+          );
+        }
+
+        await m.query(
+          `INSERT INTO auditoria.bitacora (usuario_id, accion, recurso, recurso_id, paciente_id, detalle)
+           VALUES ($1, 'ESCRITURA', 'pacientes.paciente', $2, $2, $3::jsonb)`,
+          [
+            creadorId,
+            id,
+            JSON.stringify({
+              accion: 'REGISTRAR_PACIENTE',
+              documento: dto.numeroDocumento,
+              nombreCompleto: `${dto.nombres} ${dto.apellidoPaterno}`,
+            }),
+          ],
+        );
+        return id;
+      });
     } catch (err) {
-      console.error('Error auditoria bitacora paciente:', err);
+      if ((err as { code?: string }).code === '23505') {
+        throw new ConflictException('Ya existe un paciente registrado con ese documento.');
+      }
+      throw this.traducirErrorBd(err);
     }
 
     return {
@@ -360,17 +393,9 @@ export class PacientesService {
       throw new BadRequestException('No se envió ningún dato del paciente para actualizar');
     }
 
-    if (
-      dto.numeroDocumento !== undefined &&
-      (dto.tipoDocumento ?? 'DNI') === 'DNI' &&
-      !/^\d{8}$/.test(String(dto.numeroDocumento))
-    ) {
-      throw new BadRequestException('El DNI debe tener exactamente 8 dígitos');
-    }
-    for (const campo of ['numeroDocumento', 'nombres', 'apellidoPaterno', 'apellidoMaterno'] as const) {
-      if (dto[campo] !== undefined && !String(dto[campo]).trim()) {
-        throw new BadRequestException(`El campo ${campo} no puede quedar vacío`);
-      }
+    const errorDatos = validarDatosPaciente(dto, { parcial: true });
+    if (errorDatos) {
+      throw new BadRequestException(errorDatos);
     }
 
     const valores = campos.map((campo) => {
@@ -485,8 +510,16 @@ export class PacientesService {
       return new ConflictException('Ya existe un paciente con ese documento');
     }
     if (code === '23514' || code === '22007' || code === '22008' || code === '22P02') {
+      const restriccion = (err as { constraint?: string })?.constraint;
+      const mensajes: Record<string, string> = {
+        paciente_canal_tiene_destino:
+          'El canal de recordatorio necesita su contacto: correo para email, teléfono para sms.',
+        paciente_dni_formato: 'El DNI debe tener exactamente 8 dígitos.',
+        paciente_nacimiento: 'La fecha de nacimiento no puede ser futura.',
+      };
       return new BadRequestException(
-        'Los datos no cumplen las reglas del paciente (documento, sexo, fecha o canal de recordatorio con su contacto)',
+        (restriccion && mensajes[restriccion]) ??
+          'Los datos no cumplen las reglas del paciente (documento, sexo, fecha o canal de recordatorio con su contacto)',
       );
     }
     return err;

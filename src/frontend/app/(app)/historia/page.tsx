@@ -3,6 +3,8 @@
 import React, { useEffect, useState, useCallback, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "../../context/auth-context";
+import { apiFetch, mensajeError } from "../../lib/api";
+import { useHydrated } from "../../lib/use-hydrated";
 
 // ── Tipos ────────────────────────────────────────────────────────────────────
 interface Diagnostico {
@@ -40,6 +42,7 @@ interface EntradaClinica {
   duracion: string;
   motivo: string;
   enfermedadActual: string;
+  examenFisico?: string;
   estado: "cerrada" | "anulada";
   signosVitales?: SignosVitales;
   diagnosticos: Diagnostico[];
@@ -67,6 +70,7 @@ interface EstudioClinico {
   estado: "listo" | "pendiente";
   resumen?: string;
   valores?: Array<{ nombre: string; valor: string; ref: string }>;
+  validadoPor?: string | null;
 }
 
 interface HistoriaData {
@@ -76,7 +80,7 @@ interface HistoriaData {
   numeroDocumento: string;
   tipoDocumento: string;
   fechaNacimiento: string;
-  edad: number;
+  edad: number | null;
   sexo: string;
   grupoSanguineo: string;
   numeroHc: string;
@@ -87,190 +91,10 @@ interface HistoriaData {
   estudios?: EstudioClinico[];
 }
 
-const HISTORIA_DEMO: HistoriaData = {
-  pacienteId: "20000000-0000-7000-8000-000000000001",
-  nombres: "Mariana",
-  apellidos: "Torres Quispe",
-  numeroDocumento: "70000001",
-  tipoDocumento: "DNI",
-  fechaNacimiento: "14/07/1988",
-  edad: 38,
-  sexo: "Femenino",
-  grupoSanguineo: "O Rh (+)",
-  numeroHc: "HC-884920",
-  convenio: "EPS Andina Salud (Copago 15%)",
-  poliza: "#904-88219-01",
-  alertasCriticas: [
-    "Alergia severa: Penicilina y derivados",
-    "Alergia: AINEs (Ibuprofeno / Naproxeno)",
-  ],
-  entradas: [
-    {
-      id: "50000000-0000-7000-8000-000000000002",
-      especialidad: "Cardiología",
-      consultorio: "Consultorio C-201 · Piso 2",
-      medicoNombre: "Dr. Andrés Huamán Vargas",
-      cmp: "48920",
-      rne: "24190 (Cardiología)",
-      fecha: "12 de Octubre, 2026",
-      hora: "14:30 hrs",
-      duracion: "35 min",
-      motivo:
-        'Paciente refiere cefalea matutina de moderada intensidad, acúfenos ocasionales y palpitaciones esporádicas no asociadas a esfuerzo físico intenso en la última semana. Cumple parcialmente con esquema previo.',
-      enfermedadActual: "Hipertensión arterial en control con cefalea ocasional.",
-      estado: "cerrada",
-      signosVitales: {
-        presionArterial: "145 / 92 mmHg",
-        paEstado: "HTA Estadio 1",
-        frecuenciaCardiaca: 84,
-        fcEstado: "Normocardia",
-        saturacionOxigeno: 98,
-        satEstado: "FiO2 Ambiental",
-        imc: 24.2,
-        imcEstado: "Normopeso",
-      },
-      diagnosticos: [
-        {
-          codigo: "I10",
-          descripcion: "Hipertensión esencial (primaria)",
-          tipo: "Definitivo",
-        },
-        {
-          codigo: "R00.2",
-          descripcion: "Palpitaciones",
-          tipo: "Presuntivo",
-        },
-      ],
-      receta: {
-        codigo: "#RX-2026-99318",
-        vigencia: "30 días",
-        medicamentos: [
-          {
-            nombre: "1. Losartán Potásico 50 mg (Tableta recubierta)",
-            dosis: "Dosis: 1 tableta cada 24 horas por vía oral, en ayunas por 30 días.",
-            despacho: "Despacho Farmacia Central",
-          },
-          {
-            nombre: "2. Amlodipino Besilato 5 mg (Tableta)",
-            dosis: "Dosis: 1 tableta cada 24 horas por vía oral a las 20:00 hrs por 30 días.",
-            despacho: "Despacho Farmacia Central",
-          },
-        ],
-        indicacionesNoFarmacologicas:
-          "Reducción de consumo de sodio a < 2g/día. Control diario de PA matutina por 7 días en libreta ambulatoria.",
-      },
-    },
-    {
-      id: "50000000-0000-7000-8000-000000000003",
-      especialidad: "Medicina General",
-      consultorio: "Consultorio MG-104",
-      medicoNombre: "Dr. Carlos Mendoza Arana",
-      cmp: "35102",
-      fecha: "15 de Agosto, 2026",
-      hora: "11:15 hrs",
-      duracion: "15 min",
-      motivo: "Registro ingresado en historia de homónima por error de tipeo en admisión.",
-      enfermedadActual: "Error en asignación de paciente.",
-      estado: "anulada",
-      diagnosticos: [
-        {
-          codigo: "J02.9",
-          descripcion: "Faringitis aguda, no especificada",
-          tipo: "Presuntivo",
-        },
-      ],
-      anulacion: {
-        codigo: "#ANUL-2026-0881",
-        anuladoPor: "Dr. Carlos Mendoza",
-        anuladoEn: "15/08/2026 a las 11:45 hrs",
-        motivo:
-          "Registro ingresado en historia de homónima por error de tipeo en admisión. Reasignado a HC correcta (#HC-884918 Mariana Torres Quintanilla). No hubo prescripción dispensada.",
-        diagnosticoErroneo: "J02.9 · Faringitis aguda, no especificada.",
-        prescripcionCancelada:
-          "Amoxicilina 500mg cápsulas VO c/8h por 7 días. (CANCELADA - PACIENTE ES ALÉRGICA A PENICILINA).",
-      },
-    },
-    {
-      id: "50000000-0000-7000-8000-000000000001",
-      especialidad: "Medicina General",
-      consultorio: "Consultorio MG-102",
-      medicoNombre: "Dr. Juan Carlos Vega Rivas",
-      cmp: "39102",
-      fecha: "10 de Mayo, 2026",
-      hora: "09:15 hrs",
-      duracion: "20 min",
-      motivo:
-        'Paciente refiere epigastralgia urente de 2 semanas de evolución tras ingesta de alimentos condimentados, acompañada de pirosis nocturna. Niega náuseas o vómitos.',
-      enfermedadActual: "Cuadro compatible con gastritis aguda erosiva moderada.",
-      estado: "cerrada",
-      diagnosticos: [
-        {
-          codigo: "K29.7",
-          descripcion: "Gastritis, no especificada",
-          tipo: "Definitivo",
-        },
-      ],
-      receta: {
-        codigo: "#RX-2026-44120",
-        vigencia: "28 días",
-        medicamentos: [
-          {
-            nombre: "Omeprazol 20 mg (Cápsula con microgránulos gastrorresistentes)",
-            dosis: "Tomar 1 cápsula 30 minutos antes del desayuno por 28 días. Dieta blanda fraccionada.",
-            despacho: "Despacho Farmacia Central",
-          },
-        ],
-      },
-    },
-  ],
-  estudios: [
-    {
-      id: "lab-1",
-      titulo: "Perfil Lipídico Completo",
-      orden: "ORD-2026-90412",
-      fecha: "10/10/2026",
-      estado: "listo",
-      resumen: "Colesterol Total: 215 mg/dL (H) · Triglicéridos: 148 mg/dL",
-      valores: [
-        { nombre: "Colesterol Total", valor: "215 mg/dL", ref: "< 200" },
-        { nombre: "Triglicéridos", valor: "148 mg/dL", ref: "< 150" },
-        { nombre: "Colesterol HDL", valor: "48 mg/dL", ref: "> 50" },
-        { nombre: "Colesterol LDL", valor: "135 mg/dL", ref: "< 100" },
-      ],
-    },
-    {
-      id: "lab-2",
-      titulo: "Hemograma Automatizado",
-      orden: "ORD-2026-90413",
-      fecha: "10/10/2026",
-      estado: "listo",
-      resumen: "Hemoglobina: 13.8 g/dL · Leucocitos: 7,200 /uL",
-      valores: [
-        { nombre: "Hemoglobina", valor: "13.8 g/dL", ref: "12.0 - 15.5" },
-        { nombre: "Leucocitos", valor: "7,200 /uL", ref: "4,500 - 11,000" },
-        { nombre: "Plaquetas", valor: "245,000 /uL", ref: "150,000 - 450,000" },
-      ],
-    },
-    {
-      id: "lab-3",
-      titulo: "Papanicolaou (PAP Base Líquida)",
-      orden: "ORD-2026-88190",
-      fecha: "08/10/2026",
-      estado: "pendiente",
-      resumen: "Pendiente en Lab Central · Procesamiento histológico",
-    },
-  ],
-};
-
-const API = process.env.NEXT_PUBLIC_API_URL || "";
-
-async function apiFetch(path: string, opts?: RequestInit) {
-  const requestOptions = { credentials: "include" as const, ...opts };
-  try {
-    return await fetch(`${API}${path}`, requestOptions);
-  } catch {
-    return fetch(path, requestOptions);
-  }
+interface PacienteOpcion {
+  id: string;
+  nombreCompleto: string;
+  numeroDocumento: string;
 }
 
 function HistoriaContent() {
@@ -279,7 +103,9 @@ function HistoriaContent() {
   const searchParams = useSearchParams();
   const pacienteIdParam = searchParams.get("pacienteId");
 
-  const [historia, setHistoria] = useState<HistoriaData>(HISTORIA_DEMO);
+  const hydrated = useHydrated();
+  const [historia, setHistoria] = useState<HistoriaData | null>(null);
+  const [sugeridos, setSugeridos] = useState<PacienteOpcion[]>([]);
   const [filtroEspecialidad, setFiltroEspecialidad] = useState<string>("todas");
   const [mostrarAnuladas, setMostrarAnuladas] = useState<boolean>(true);
 
@@ -291,11 +117,10 @@ function HistoriaContent() {
 
   // Modal nueva consulta
   const [modalConsultaOpen, setModalConsultaOpen] = useState(false);
-  const [nuevaEsp, setNuevaEsp] = useState("Cardiología");
   const [nuevoMotivo, setNuevoMotivo] = useState("");
   const [nuevaAnamnesis, setNuevaAnamnesis] = useState("");
-  const [nuevaPa, setNuevaPa] = useState("120 / 80 mmHg");
-  const [nuevoCie10, setNuevoCie10] = useState("I10");
+  const [nuevaPa, setNuevaPa] = useState("");
+  const [nuevoCie10, setNuevoCie10] = useState("");
   const [nuevaReceta, setNuevaReceta] = useState("");
   const [guardandoConsulta, setGuardandoConsulta] = useState(false);
 
@@ -306,6 +131,7 @@ function HistoriaContent() {
     orden: string;
     fecha: string;
     valores: Array<{ nombre: string; valor: string; ref: string }>;
+    validadoPor: string | null;
   } | null>(null);
 
   // Toast
@@ -321,86 +147,82 @@ function HistoriaContent() {
   }, [loading, user, router]);
 
   // Búsqueda / Selección de paciente
-  const [dniBusqueda, setDniBusqueda] = useState("70000001");
+  const [dniBusqueda, setDniBusqueda] = useState("");
   const [cargandoPaciente, setCargandoPaciente] = useState(false);
   const [errorBusqueda, setErrorBusqueda] = useState<string | null>(null);
 
-  // Lista de pacientes sugeridos para el combobox
-  const PACIENTES_SUGERIDOS = [
-    { dni: "70000001", nombre: "Mariana Torres Quispe", hc: "HC-884920" },
-    { dni: "70000002", nombre: "Luis Alberto Gutiérrez Ñahui", hc: "HC-700002" },
-    { dni: "70000003", nombre: "Carmen Rosa Díaz Alva", hc: "HC-700003" },
-    { dni: "70000004", nombre: "José Miguel Palomino Cruz", hc: "HC-700004" },
-    { dni: "70000005", nombre: "Ana Lucía Salas Bedoya", hc: "HC-700005" },
-    { dni: "74510134", nombre: "Valeria Castillo Flores", hc: "HC-510134" },
-  ];
+  // Sugerencias del combobox: pacientes reales del directorio
+  useEffect(() => {
+    apiFetch("/pacientes-api")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((data: PacienteOpcion[]) => setSugeridos(Array.isArray(data) ? data : []))
+      .catch(() => setSugeridos([]));
+  }, []);
 
   // Cargar historia clínica del backend por DNI o UUID
-  const cargarHistoria = useCallback(async (identificador: string = "70000001") => {
+  const cargarHistoria = useCallback(async (identificador: string, silencioso = false) => {
     setCargandoPaciente(true);
     setErrorBusqueda(null);
     try {
       const res = await apiFetch(`/historia/${encodeURIComponent(identificador)}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.entradas) {
-          setHistoria(data);
-          mostrarNotificacion(
-            "Historia Clínica Cargada",
-            `Mostrando datos clínicos de ${data.nombres} ${data.apellidos} (${data.numeroDocumento})`
-          );
-        }
-      } else {
-        setErrorBusqueda("No se encontró historia clínica para el documento indicado.");
+      if (!res.ok) {
+        setErrorBusqueda(
+          res.status === 404 ? "No se encontró un paciente con ese documento." : await mensajeError(res),
+        );
+        return;
+      }
+      const data: HistoriaData = await res.json();
+      setHistoria(data);
+      setDniBusqueda(data.numeroDocumento);
+      if (!silencioso) {
+        mostrarNotificacion(
+          "Historia clínica cargada",
+          `${data.nombres} ${data.apellidos} (${data.numeroDocumento})`,
+        );
       }
     } catch {
-      setErrorBusqueda("Error al conectar con el servidor.");
+      setErrorBusqueda("No se pudo conectar con el servidor.");
     } finally {
       setCargandoPaciente(false);
     }
   }, []);
 
+  // Solo se abre una historia si llega por la URL (?pacienteId=...); no hay paciente por defecto
   useEffect(() => {
-    cargarHistoria(pacienteIdParam || "70000001");
+    if (pacienteIdParam) cargarHistoria(pacienteIdParam);
   }, [cargarHistoria, pacienteIdParam]);
 
   // Filtrado de entradas de la cronología
+  const entradas = useMemo(() => historia?.entradas ?? [], [historia]);
+
   const entradasFiltradas = useMemo(() => {
-    return historia.entradas.filter((e) => {
+    return entradas.filter((e) => {
       if (!mostrarAnuladas && e.estado === "anulada") return false;
       if (filtroEspecialidad === "todas") return true;
-      if (filtroEspecialidad === "cardiologia") return e.especialidad.toLowerCase().includes("cardio");
-      if (filtroEspecialidad === "medicina-general") return e.especialidad.toLowerCase().includes("medicina");
-      return true;
+      return e.especialidad === filtroEspecialidad;
     });
-  }, [historia.entradas, mostrarAnuladas, filtroEspecialidad]);
+  }, [entradas, mostrarAnuladas, filtroEspecialidad]);
 
-  const totalAnuladas = historia.entradas.filter((e) => e.estado === "anulada").length;
+  const totalAnuladas = entradas.filter((e) => e.estado === "anulada").length;
 
-  const cantCardio = useMemo(
-    () => historia.entradas.filter((e) => e.especialidad.toLowerCase().includes("cardio")).length,
-    [historia.entradas]
-  );
-  const cantMedGen = useMemo(
-    () => historia.entradas.filter((e) => e.especialidad.toLowerCase().includes("medicina")).length,
-    [historia.entradas]
-  );
+  // Especialidades presentes en la historia, con su cantidad de entradas (sin opciones fijas).
+  const especialidades = useMemo(() => {
+    const conteo = new Map<string, number>();
+    entradas.forEach((e) => conteo.set(e.especialidad, (conteo.get(e.especialidad) ?? 0) + 1));
+    return [...conteo.entries()].sort((a, b) => a[0].localeCompare(b[0], "es"));
+  }, [entradas]);
   const listaEstudios: EstudioClinico[] = useMemo(() => {
-    if (historia.estudios && historia.estudios.length > 0) {
-      return historia.estudios;
-    }
-    return [];
-  }, [historia.estudios]);
+    return historia?.estudios ?? [];
+  }, [historia]);
 
   const tieneEstudios = listaEstudios.length > 0;
 
-  // Manejar anulación
+  // Manejar anulación: solo se informa éxito si el servidor la registró
   const handleConfirmarAnulacion = async () => {
-    if (!entradaParaAnular || motivoAnulacion.trim().length < 10) return;
+    if (!historia || !entradaParaAnular || motivoAnulacion.trim().length < 10) return;
     setGuardandoAnulacion(true);
-
     try {
-      const _res = await apiFetch("/historia/anular", {
+      const res = await apiFetch("/historia/anular", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -408,142 +230,62 @@ function HistoriaContent() {
           motivo: motivoAnulacion.trim(),
         }),
       });
-
-      const auditCode = `AUD-${Math.floor(1000 + Math.random() * 9000)}`;
-
-      // Actualizar estado local
-      setHistoria((prev) => ({
-        ...prev,
-        entradas: prev.entradas.map((e) =>
-          e.id === entradaParaAnular.id
-            ? {
-                ...e,
-                estado: "anulada",
-                anulacion: {
-                  codigo: `#ANUL-2026-${entradaParaAnular.id.substring(0, 4)}`,
-                  anuladoPor: user ? `${user.nombres} ${user.apellidos}` : "Dr. Usuario",
-                  anuladoEn: "Hoy, recién",
-                  motivo: motivoAnulacion.trim(),
-                  diagnosticoErroneo: e.diagnosticos[0]?.descripcion,
-                },
-              }
-            : e
-        ),
-      }));
-
+      if (!res.ok) {
+        mostrarNotificacion("No se anuló la entrada", await mensajeError(res));
+        return;
+      }
+      await cargarHistoria(historia.pacienteId, true);
       mostrarNotificacion(
-        "Entrada Anulada con Éxito",
-        `Se registró la invalidación en la bitácora legal (#${auditCode}) conforme a NTS N° 139-MINSA.`
+        "Entrada anulada",
+        "La anulación quedó registrada en la bitácora de auditoría (NTS N° 139-MINSA).",
       );
-    } catch {
-      mostrarNotificacion(
-        "Entrada Anulada con Éxito",
-        "Se registró la invalidación en la bitácora legal (#AUD-9912)."
-      );
-    } finally {
-      setGuardandoAnulacion(false);
       setModalAnulacionOpen(false);
       setEntradaParaAnular(null);
       setMotivoAnulacion("");
+    } catch {
+      mostrarNotificacion("No se anuló la entrada", "No se pudo conectar con el servidor.");
+    } finally {
+      setGuardandoAnulacion(false);
     }
   };
 
-  // Manejar nueva consulta médica
+  // Manejar nueva consulta médica: lo que se muestra es lo que guardó el servidor
   const handleGuardarNuevaConsulta = async () => {
-    if (!nuevoMotivo.trim() || !nuevoCie10.trim()) return;
+    if (!historia || !nuevoMotivo.trim() || !nuevoCie10.trim()) return;
     setGuardandoConsulta(true);
-
-    const nuevaEntrada: EntradaClinica = {
-      id: `nueva-${Date.now()}`,
-      especialidad: nuevaEsp,
-      consultorio: "Consultorio 304",
-      medicoNombre: user ? `Dr. ${user.nombres} ${user.apellidos}` : "Dr. Andrés Huamán Vargas",
-      cmp: "48920",
-      fecha: "Hoy, 14:00 hrs",
-      hora: "14:00 hrs",
-      duracion: "30 min",
-      motivo: nuevoMotivo,
-      enfermedadActual: nuevaAnamnesis || nuevoMotivo,
-      estado: "cerrada",
-      signosVitales: {
-        presionArterial: nuevaPa,
-        paEstado: "Normal",
-        frecuenciaCardiaca: 76,
-        fcEstado: "Normocardia",
-        saturacionOxigeno: 99,
-        satEstado: "FiO2 Ambiental",
-        imc: 23.5,
-        imcEstado: "Normopeso",
-      },
-      diagnosticos: [
-        {
-          codigo: nuevoCie10,
-          descripcion:
-            nuevoCie10 === "I10"
-              ? "Hipertensión esencial (primaria)"
-              : nuevoCie10 === "K29.7"
-              ? "Gastritis, no especificada"
-              : nuevoCie10 === "E78.5"
-              ? "Hiperlipidemia, no especificada"
-              : "Consulta médica general",
-          tipo: "Definitivo",
-        },
-      ],
-      receta: nuevaReceta.trim()
-        ? {
-            codigo: `#RX-2026-${Math.floor(10000 + Math.random() * 90000)}`,
-            vigencia: "30 días",
-            medicamentos: [
-              {
-                nombre: nuevaReceta,
-                dosis: "Según indicación médica por 30 días.",
-                despacho: "Despacho Farmacia Central",
-              },
-            ],
-          }
-        : undefined,
-    };
-
     try {
       const res = await apiFetch("/historia/consulta", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           pacienteId: historia.pacienteId,
-          motivoConsulta: nuevoMotivo,
-          enfermedadActual: nuevaAnamnesis || nuevoMotivo,
-          examenFisico: `PA ${nuevaPa}; FC 76 lpm.`,
-          diagnosticoCie10: nuevoCie10.trim(),
+          motivoConsulta: nuevoMotivo.trim(),
+          enfermedadActual: nuevaAnamnesis.trim() || nuevoMotivo.trim(),
+          examenFisico: nuevaPa.trim() ? `PA ${nuevaPa.trim()}` : undefined,
+          diagnosticoCie10: nuevoCie10.trim().toUpperCase(),
           prescripcion: nuevaReceta.trim() || undefined,
         }),
       });
       if (!res.ok) {
-        throw new Error(`Error HTTP ${res.status}`);
+        mostrarNotificacion("No se pudo guardar la consulta", await mensajeError(res));
+        return;
       }
-
-      setHistoria((prev) => ({
-        ...prev,
-        entradas: [nuevaEntrada, ...prev.entradas],
-      }));
+      await cargarHistoria(historia.pacienteId, true);
       setModalConsultaOpen(false);
       setNuevoMotivo("");
       setNuevaAnamnesis("");
+      setNuevaPa("");
+      setNuevoCie10("");
       setNuevaReceta("");
-      mostrarNotificacion(
-        "Consulta Guardada con Éxito",
-        "La atención médica ha sido firmada e incorporada a la Historia Clínica Electrónica."
-      );
+      mostrarNotificacion("Consulta guardada", "La atención quedó registrada en la historia clínica.");
     } catch {
-      mostrarNotificacion(
-        "No se pudo guardar la consulta",
-        "Revise los datos e intente nuevamente."
-      );
+      mostrarNotificacion("No se pudo guardar la consulta", "No se pudo conectar con el servidor.");
     } finally {
       setGuardandoConsulta(false);
     }
   };
 
-  if (loading || !user) {
+  if (!hydrated || loading || !user) {
     return (
     <div className="w-full min-h-[40vh] flex items-center justify-center text-on-surface-variant font-label-md">
       Cargando…
@@ -593,6 +335,7 @@ function HistoriaContent() {
       `}</style>
 
       {/* ── REPORTE MÉDICO FORMAL DE HISTORIA CLÍNICA (Solo visible al imprimir - 100% Centrado) ── */}
+      {historia && (
       <section className="print-only reporte-impresion w-full max-w-[760px] mx-auto text-slate-900 bg-white font-sans text-[11px] leading-relaxed">
         {/* Encabezado Institucional Membretado */}
         <header className="border-b-2 border-[#1a446c] pb-3 mb-4 flex items-center justify-between">
@@ -646,7 +389,7 @@ function HistoriaContent() {
             </div>
             <div>
               <span className="text-slate-500 block">Edad / Sexo:</span>
-              <span className="font-semibold text-slate-800">{historia.edad} años / {historia.sexo}</span>
+              <span className="font-semibold text-slate-800">{historia.edad ?? "—"} años / {historia.sexo}</span>
             </div>
             <div>
               <span className="text-slate-500 block">Fecha de Nacimiento:</span>
@@ -666,7 +409,7 @@ function HistoriaContent() {
             </div>
             <div>
               <span className="text-slate-500 block">Estado en Sistema:</span>
-              <span className="text-emerald-700 font-semibold">Activo / Validado RENIEC</span>
+              <span className="text-emerald-700 font-semibold">Activo</span>
             </div>
           </div>
         </div>
@@ -871,11 +614,11 @@ function HistoriaContent() {
             </div>
           </div>
           <div className="flex justify-between items-center text-[8px] text-slate-400 border-t border-slate-200 pt-1 font-mono">
-            <span>HASH REGISTRO: SHA256-7B89E2...A01C</span>
             <span>Página 1 de 1 · Sistema Integrado de Gestión Clínica (SIGC v4.8)</span>
           </div>
         </footer>
       </section>
+      )}
 
       {/* ── PANTALLA WEB INTERACTIVA (100% Oculta al imprimir) ──────────────── */}
       <div className="pantalla-web print:hidden">
@@ -889,7 +632,7 @@ function HistoriaContent() {
                 <span className="text-outline">/</span>
                 <span className="text-primary font-bold">Historia Clínica Electrónica Unificada</span>
                 <span className="text-outline">/</span>
-                <span className="font-mono text-outline">{historia.numeroHc}</span>
+                {historia && <span className="font-mono text-outline">{historia.numeroHc}</span>}
               </div>
 
               {/* Selector / Combobox de Paciente por DNI */}
@@ -914,9 +657,9 @@ function HistoriaContent() {
                     className="w-36 h-8 px-2 bg-surface-container-low rounded-lg text-body-sm font-mono text-on-surface font-semibold focus:outline-none focus:ring-1 focus:ring-primary border border-outline-variant/40"
                   />
                   <datalist id="lista-pacientes-dni">
-                    {PACIENTES_SUGERIDOS.map((p) => (
-                      <option key={p.dni} value={p.dni}>
-                        {p.nombre} ({p.hc})
+                    {sugeridos.map((p) => (
+                      <option key={p.id} value={p.numeroDocumento}>
+                        {p.nombreCompleto}
                       </option>
                     ))}
                   </datalist>
@@ -931,10 +674,6 @@ function HistoriaContent() {
                   </button>
                 </div>
 
-                <span className="flex items-center gap-1 text-tertiary font-label-sm text-label-sm px-2.5 py-1 rounded-full bg-tertiary-fixed/30 font-semibold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span>
-                  RENIEC &amp; SUSALUD
-                </span>
               </div>
             </div>
 
@@ -945,6 +684,18 @@ function HistoriaContent() {
               </div>
             )}
 
+            {!historia && !cargandoPaciente && (
+              <div data-testid="historia-vacia" className="mx-gutter-desktop mt-space-lg bg-surface-container-lowest rounded-xl shadow-sm py-16 flex flex-col items-center text-center gap-space-sm">
+                <span className="material-symbols-outlined text-[48px] text-outline">folder_shared</span>
+                <h2 className="font-headline-sm text-headline-sm text-on-surface font-bold">Seleccione un paciente</h2>
+                <p className="font-body-md text-body-md text-on-surface-variant max-w-md">
+                  Escriba o elija el DNI arriba, o abra la historia desde el Directorio de Pacientes.
+                </p>
+              </div>
+            )}
+
+            {historia && (
+            <>
             {/* Dossier del paciente */}
             <div className="px-gutter-desktop pt-space-md pb-space-sm">
               <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-lg flex flex-col gap-space-md border border-outline-variant/30">
@@ -981,7 +732,7 @@ function HistoriaContent() {
                         <span>·</span>
                         <span className="flex items-center gap-1">
                           <span className="material-symbols-outlined text-[16px] text-outline">calendar_today</span>
-                          {historia.edad} años ({historia.fechaNacimiento})
+                          {historia.edad ?? "—"} años ({historia.fechaNacimiento ? historia.fechaNacimiento.slice(0, 10) : "sin fecha"})
                         </span>
                         <span>·</span>
                         <span className="flex items-center gap-1">
@@ -1047,9 +798,6 @@ function HistoriaContent() {
                         </div>
                       </div>
                     </div>
-                    <div className="text-caption font-caption text-error font-medium md:text-right">
-                      Última validación por Triaje Médico: Hoy 08:15 hrs
-                    </div>
                   </div>
                 )}
 
@@ -1066,7 +814,7 @@ function HistoriaContent() {
                       conforme a la Ley N.° 29733 de Protección de Datos Personales y NTS N° 139-MINSA.
                     </span>
                   </div>
-                  <span className="font-mono text-outline shrink-0">IP: 192.168.10.82 · SHA256-OK</span>
+
                 </div>
               </div>
             </div>
@@ -1089,9 +837,11 @@ function HistoriaContent() {
                     onChange={(e) => setFiltroEspecialidad(e.target.value)}
                   >
                     <option value="todas">Todas las especialidades ({historia.entradas.length} entradas)</option>
-                    <option value="cardiologia">Cardiología ({cantCardio})</option>
-                    <option value="medicina-general">Medicina General ({cantMedGen})</option>
-                    <option value="ginecologia">Ginecología (0)</option>
+                    {especialidades.map(([nombre, cantidad]) => (
+                      <option key={nombre} value={nombre}>
+                        {nombre} ({cantidad})
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div className="flex items-center gap-space-xs bg-surface-container-lowest px-3 py-1.5 rounded-lg shadow-sm border border-outline-variant/30">
@@ -1311,6 +1061,11 @@ function HistoriaContent() {
                             <p className="font-body-md text-body-md text-on-surface">
                               &ldquo;{entrada.motivo}&rdquo;
                             </p>
+                            {entrada.examenFisico && (
+                              <p className="font-body-sm text-body-sm text-on-surface-variant">
+                                <strong>Examen físico:</strong> {entrada.examenFisico}
+                              </p>
+                            )}
                           </div>
 
                           {/* Signos Vitales (si existen) */}
@@ -1417,7 +1172,7 @@ function HistoriaContent() {
                           <div className="flex flex-wrap items-center justify-between gap-space-sm pt-space-xs border-t border-outline-variant/20">
                             <div className="flex items-center gap-2 text-caption font-caption text-outline">
                               <span className="material-symbols-outlined text-[16px]">lock</span>
-                              <span>Firma digitalizada con certificado RENIEC PKI</span>
+                              <span>Entrada cerrada: solo puede anularse, no editarse</span>
                             </div>
                             <div className="flex items-center gap-space-sm">
                               <button
@@ -1501,12 +1256,9 @@ function HistoriaContent() {
                                   orden: est.orden,
                                   fecha: est.fecha,
                                   valores: est.valores || [
-                                    {
-                                      nombre: est.titulo,
-                                      valor: est.resumen || "Resultado registrado",
-                                      ref: "Rango clínico referencial",
-                                    },
+                                    { nombre: est.titulo, valor: est.resumen || "Pendiente de resultado", ref: "—" },
                                   ],
+                                  validadoPor: est.validadoPor ?? null,
                                 });
                                 setModalLabOpen(true);
                               }}
@@ -1550,50 +1302,11 @@ function HistoriaContent() {
                     </button>
                   </div>
 
-                  {/* Widget Sparkline PA Sistólica (solo si tiene historial) */}
-                  {tieneEstudios && (
-                    <div className="p-space-md rounded-lg bg-surface-container-low flex flex-col gap-space-xs mt-space-xs border border-outline-variant/20">
-                      <div className="flex items-center justify-between">
-                        <span className="font-label-sm text-label-sm text-primary font-bold">
-                          Tendencia PA Sistólica (Últimos 6m)
-                        </span>
-                        <span className="text-caption font-caption text-outline">Meta &lt; 130</span>
-                      </div>
-                      <svg className="w-full h-14 text-primary" viewBox="0 0 280 60">
-                        <line
-                          opacity="0.3"
-                          stroke="currentColor"
-                          strokeDasharray="3 3"
-                          strokeWidth="1"
-                          x1="0"
-                          x2="280"
-                          y1="40"
-                          y2="40"
-                        />
-                        <polyline
-                          fill="none"
-                          points="10,15 75,25 140,20 205,42 270,30"
-                          stroke="currentColor"
-                          strokeWidth="2.5"
-                        />
-                        <circle cx="10" cy="15" fill="currentColor" r="3.5" />
-                        <circle cx="75" cy="25" fill="currentColor" r="3.5" />
-                        <circle cx="140" cy="20" fill="currentColor" r="3.5" />
-                        <circle cx="205" cy="42" fill="currentColor" r="3.5" />
-                        <circle cx="270" cy="30" fill="#ba1a1a" r="4" />
-                      </svg>
-                      <div className="flex justify-between text-[11px] text-outline font-mono">
-                        <span>Mayo</span>
-                        <span>Jun</span>
-                        <span>Ago</span>
-                        <span>Set</span>
-                        <span className="text-error font-bold">Oct (145)</span>
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             </div>
+            </>
+            )}
           </div>
         </main>
       </div>
@@ -1724,16 +1437,10 @@ function HistoriaContent() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-space-md">
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm text-outline uppercase">Especialidad</label>
-                <select
-                  value={nuevaEsp}
-                  onChange={(e) => setNuevaEsp(e.target.value)}
-                  className="h-11 px-3 bg-surface-container-low rounded-lg font-body-md text-on-surface border border-outline-variant/30 focus:border-primary"
-                >
-                  <option value="Cardiología">Cardiología</option>
-                  <option value="Medicina General">Medicina General</option>
-                  <option value="Gastroenterología">Gastroenterología</option>
-                </select>
+                <span className="font-label-sm text-label-sm text-outline uppercase">Especialidad</span>
+                <p className="min-h-11 px-3 py-2 bg-surface-container-low rounded-lg font-body-md text-on-surface-variant border border-outline-variant/30 text-sm">
+                  La del médico que firma la consulta (según su perfil).
+                </p>
               </div>
               <div className="flex flex-col gap-1">
                 <label className="font-label-sm text-label-sm text-outline uppercase">P/A Arterial</label>
@@ -1825,7 +1532,7 @@ function HistoriaContent() {
                   {labInformeActual.titulo}
                 </span>
               </div>
-              <button onClick={() => setModalLabOpen(false)} className="text-outline hover:text-on-surface">
+              <button onClick={() => setModalLabOpen(false)} aria-label="Cerrar informe" className="text-outline hover:text-on-surface">
                 <span className="material-symbols-outlined text-[20px]">close</span>
               </button>
             </div>
@@ -1841,7 +1548,9 @@ function HistoriaContent() {
                 </div>
               ))}
               <div className="border-t border-dashed my-2"></div>
-              <div className="text-right text-tertiary font-bold">Validado por Lic. Patricia Morales (CQFP 1482)</div>
+              <div className="text-right text-tertiary font-bold">
+                {labInformeActual.validadoPor ? `Registrado por ${labInformeActual.validadoPor}` : "Pendiente de validación"}
+              </div>
             </div>
 
             <div className="flex justify-end gap-2">

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../../context/auth-context";
 import { apiFetch, mensajeError } from "../../lib/api";
+import { useAvisos } from "../../components/avisos";
 
 interface Usuario {
   id: string;
@@ -83,6 +84,7 @@ export default function AdministracionPage() {
   // app-shell mantiene montadas las páginas aunque estén ocultas (navegación
   // instantánea): sin esta guarda, otro rol dispararía peticiones con 403.
   const esAdmin = user?.rol === "administrador";
+  const { confirmar } = useAvisos();
   const [tab, setTab] = useState<"usuarios" | "bitacora">("usuarios");
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [roles, setRoles] = useState<Rol[]>([]);
@@ -311,8 +313,17 @@ export default function AdministracionPage() {
                             type="button"
                             data-testid={`toggle-${u.username}`}
                             disabled={yo}
-                            onClick={() => {
-                              if (u.activo && !window.confirm(`¿Desactivar a ${u.username}? Se cerrará su sesión.`)) return;
+                            onClick={async () => {
+                              if (
+                                u.activo &&
+                                (await confirmar({
+                                  titulo: `Desactivar a ${u.username}`,
+                                  mensaje: "No podrá iniciar sesión y se cerrará su sesión activa. Puede reactivarlo después.",
+                                  textoConfirmar: "Desactivar",
+                                  peligro: true,
+                                })) === null
+                              )
+                                return;
                               patch(u, { activo: !u.activo }, `${u.username} ${u.activo ? "desactivado" : "activado"}.`);
                             }}
                             className="min-h-[36px] px-space-sm rounded-lg border border-outline-variant font-label-md text-label-md disabled:opacity-40"

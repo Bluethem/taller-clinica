@@ -7,6 +7,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch, mensajeError } from "../../../lib/api";
+import { validarDatosPaciente } from "../../../lib/validacion-paciente";
 
 const ROLES_EDITAN_DATOS = ["admision", "administrador"];
 const ROLES_REGISTRAN_ANTECEDENTES = ["medico", "enfermera", "admision", "administrador"];
@@ -94,10 +95,12 @@ export function validarFormulario(f: Formulario): string | null {
   if (f.canalRecordatorio === "email" && !f.email.trim()) {
     return "Para recordatorios por correo se necesita un correo electrónico.";
   }
-  if (f.fechaNacimiento && f.fechaNacimiento > new Date().toISOString().slice(0, 10)) {
-    return "La fecha de nacimiento no puede ser futura.";
-  }
-  return null;
+  return validarDatosPaciente({
+    ...f,
+    telefono: f.telefono || undefined,
+    email: f.email || undefined,
+    direccion: f.direccion || undefined,
+  });
 }
 
 /** Devuelve solo los campos que cambiaron (vacío → null para los opcionales). */
@@ -343,14 +346,14 @@ export default function EditarPacienteModal({ pacienteId, rol, onClose, onGuarda
                     <input data-testid="campo-apellidoPaterno" value={form.apellidoPaterno} maxLength={60} onChange={(e) => actualizarCampo("apellidoPaterno", e.target.value)} className={inputCls} />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="font-semibold text-slate-700">Apellido materno</span>
+                    <span className="font-semibold text-slate-700">Apellido materno *</span>
                     <input data-testid="campo-apellidoMaterno" value={form.apellidoMaterno} maxLength={60} onChange={(e) => actualizarCampo("apellidoMaterno", e.target.value)} className={inputCls} />
                   </label>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <label className="flex flex-col gap-1">
                     <span className="font-semibold text-slate-700">Fecha de nacimiento</span>
-                    <input type="date" data-testid="campo-fechaNacimiento" value={form.fechaNacimiento} onChange={(e) => actualizarCampo("fechaNacimiento", e.target.value)} className={inputCls} />
+                    <input type="date" max={new Date().toLocaleDateString("en-CA")} data-testid="campo-fechaNacimiento" value={form.fechaNacimiento} onChange={(e) => actualizarCampo("fechaNacimiento", e.target.value)} className={inputCls} />
                   </label>
                   <label className="flex flex-col gap-1">
                     <span className="font-semibold text-slate-700">Sexo</span>
@@ -370,7 +373,7 @@ export default function EditarPacienteModal({ pacienteId, rol, onClose, onGuarda
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <label className="flex flex-col gap-1">
                     <span className="font-semibold text-slate-700">Teléfono</span>
-                    <input data-testid="campo-telefono" value={form.telefono} maxLength={20} onChange={(e) => actualizarCampo("telefono", e.target.value)} className={inputCls} />
+                    <input type="tel" inputMode="tel" data-testid="campo-telefono" value={form.telefono} maxLength={20} onChange={(e) => actualizarCampo("telefono", e.target.value)} className={inputCls} />
                   </label>
                   <label className="flex flex-col gap-1">
                     <span className="font-semibold text-slate-700">Correo electrónico</span>
